@@ -328,7 +328,8 @@ export interface SuggestResult {
 }
 
 let client: Anthropic | null = null;
-const getClient = () => (client ??= new Anthropic()); // reads ANTHROPIC_API_KEY
+// reads ANTHROPIC_API_KEY; a single call never waits more than 6 minutes (then retried up to twice)
+const getClient = () => (client ??= new Anthropic({ timeout: 6 * 60_000, maxRetries: 2 }));
 
 export async function suggestImprovements(
   item: EbayItem,

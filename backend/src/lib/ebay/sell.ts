@@ -62,6 +62,7 @@ abstract class BaseClient {
             ...this.extraHeaders(),
           },
           body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+          signal: AbortSignal.timeout(60_000),
         });
       } catch (e: any) {
         if (i >= attempts) throw new EbayApiError(`eBay API network error: ${e?.message ?? e}`, 0, null);

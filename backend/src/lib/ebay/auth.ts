@@ -46,6 +46,8 @@ async function tokenRequest(body: Record<string, string>): Promise<TokenResponse
     method: "POST",
     headers: { Authorization: `Basic ${basic}`, "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(body).toString(),
+    // never wait forever on eBay (a hung request froze whole batches)
+    signal: AbortSignal.timeout(60_000),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`eBay OAuth error ${res.status}: ${text}`);

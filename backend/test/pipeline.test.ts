@@ -386,3 +386,18 @@ test("orphan batches: 'running' with no job behind it becomes reviewable", async
   assert.match((await Batch.findById(orphan._id).lean())!.error ?? "", /stopped before finishing/);
   await Job.deleteMany({ storeId: store._id });
 });
+
+test("a listing that hangs is abandoned after the time limit; the batch carries on", async () => {
+  const fresh = (await Store.findById(store._id)) as StoreDocument;
+  const hanging: PipelineDeps = {
+    ...deps,
+    trading: { ...deps.trading, getItem: async (id: string) => (id === "1" ? new Promise<never>(() => {}) : deps.trading.getItem(id)) },
+  };
+  const batch = await runBatch(fresh, hanging, { itemIds: ["1", "2"], itemTimeoutMs: 200 });
+  const rows = await Proposal.find({ batchId: batch!._id }).lean();
+  const one = rows.find((p) => p.itemId === "1")!;
+  assert.equal(one.status, "error");
+  assert.match(one.error ?? "", /didn't answer in time/);
+  assert.ok(rows.some((p) => p.itemId === "2" && p.status !== "error"), "the next listing still ran");
+  assert.equal(batch!.status, "review");
+});

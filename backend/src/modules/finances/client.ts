@@ -52,6 +52,7 @@ export class FinancesClient implements FinancesApi {
             Accept: "application/json",
             "X-EBAY-C-MARKETPLACE-ID": this.marketplaceId,
           },
+          signal: AbortSignal.timeout(60_000),
         });
       } catch (e: any) {
         if (i >= 3) throw new EbayApiError(`eBay Finances network error: ${e?.message ?? e}`, 0, null);

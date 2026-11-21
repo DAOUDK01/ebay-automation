@@ -42,6 +42,17 @@ export function defaultDeps(store: StoreDocument): PipelineDeps {
 
 export class BudgetExceeded extends Error {}
 
+/** one listing may take at most this long; a stuck call is abandoned so the batch (and the store's other jobs) carry on */
+export const ITEM_TIMEOUT_MS = 15 * 60_000;
+
+export function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+}
+
 /** A listing that failed is picked again automatically after this many hours. */
 export const ERROR_RETRY_HOURS = 24;
 
@@ -408,6 +419,8 @@ export async function runBatch(
     shouldStop?: () => Promise<boolean>;
     /** the job running this batch: if the worker restarted mid-batch, the same job continues its batch */
     jobId?: Types.ObjectId | string;
+    /** per-listing time limit (tests use a short one) */
+    itemTimeoutMs?: number;
   } = {},
 ) {
   const s = resolveSettings(store.settings);
@@ -442,7 +455,7 @@ export async function runBatch(
       break;
     }
     try {
-      await processItem(store, s, deps, batch._id, ids[i]);
+      await withTimeout(processItem(store, s, deps, batch._id, ids[i]), opts.itemTimeoutMs ?? ITEM_TIMEOUT_MS, "eBay or Claude didn't answer in time - try this listing again");
       await Listing.updateOne(
         { storeId: store._id, itemId: ids[i] },
         { $set: { lastProcessedAt: new Date() }, $unset: { lastErrorAt: 1 } },

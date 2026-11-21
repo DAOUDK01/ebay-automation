@@ -223,6 +223,8 @@ export class TradingClient {
             "Content-Type": "text/xml",
           },
           body,
+          // never wait forever on eBay: a hung request froze whole batches (the network retry handles it)
+          signal: AbortSignal.timeout(90_000),
         });
       } catch (e: any) {
         lastError = String(e?.message ?? e);

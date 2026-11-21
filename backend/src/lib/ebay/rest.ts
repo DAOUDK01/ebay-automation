@@ -17,6 +17,7 @@ export class RestClient {
     for (let attempt = 1; attempt <= 3; attempt++) {
       const res = await fetch(url, {
         headers: { Authorization: `Bearer ${await appAccessToken()}`, "X-EBAY-C-MARKETPLACE-ID": this.marketplaceId },
+        signal: AbortSignal.timeout(60_000),
       });
       if (res.status === 429 || res.status >= 500) {
         logger.warn(`GET ${path} -> ${res.status}, retry ${attempt}`);

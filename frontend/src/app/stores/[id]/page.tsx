@@ -98,7 +98,9 @@ function Dashboard() {
 
   const c = counts.data?.counts ?? {};
   const cur = c.currency ?? sales.data?.currency ?? "USD";
-  const activeJob = jobs.find((j) => j.status === "running" || j.status === "queued");
+  // the running job first (so "cancel" can stop a stuck one), else the next queued
+  const activeJob = jobs.find((j) => j.status === "running") ?? jobs.find((j) => j.status === "queued");
+  const queuedJobs = jobs.filter((j) => j.status === "queued").length;
   const budgetPct = s.claude.monthlyBudgetUsd ? Math.min(100, (st.monthSpendUsd / s.claude.monthlyBudgetUsd) * 100) : 0;
 
   async function act(key: string, fn: () => Promise<any>, ok: string) {
@@ -330,6 +332,7 @@ function Dashboard() {
               <span>
                 <StatusBadge status={activeJob.status} /> {activeJob.type.replace("_", " ")} job{" "}
                 {activeJob.status === "running" ? `started ${timeAgo(activeJob.startedAt)}` : "waiting for the worker"}
+                {activeJob.status === "running" && queuedJobs > 0 && <span className="text-sky-700"> · {queuedJobs} more queued</span>}
               </span>
               <button className="text-xs underline" onClick={() => act("cancel", () => api(`/stores/${id}/jobs/${activeJob._id}/cancel`, { method: "POST" }), "Cancelled")}>
                 cancel
