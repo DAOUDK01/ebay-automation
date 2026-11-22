@@ -4,7 +4,7 @@ import { decrypt } from "../lib/crypto";
 import { suggestImprovements, type ClaudeSuggestion } from "../lib/claude";
 import { userAccessToken } from "../lib/ebay/auth";
 import { RestClient } from "../lib/ebay/rest";
-import { TradingClient } from "../lib/ebay/trading";
+import { CallStopped, TradingClient } from "../lib/ebay/trading";
 import type { EbayItem, FitmentRow, ListingChanges, ShippingAnalysis, ShippingPolicy } from "../lib/ebay/types";
 import { groupFitment, hasContent, isAplus, renderAplus } from "../lib/description";
 import { keywords, rankRelated, type RelatedItem } from "../lib/related";
@@ -353,6 +353,7 @@ async function processItem(store: StoreDocument, s: StoreSettings, deps: Pipelin
  * While a batch job is running, its own (newest) batch is left alone.
  */
 export async function settleOrphanBatches(storeId: Types.ObjectId | string): Promise<number> {
+  await settleStoppedPushes(storeId);
   const running = await Batch.find({ storeId, status: "running" }).sort({ number: -1 }).select("_id jobId").lean();
   if (!running.length) return 0;
   const jobs = await Job.find({ storeId, type: "batch", status: { $in: ["queued", "running"] } }).select("_id status").lean();
@@ -368,6 +369,26 @@ export async function settleOrphanBatches(storeId: Types.ObjectId | string): Pro
     { $set: { status: "review", finishedAt: new Date(), error: "stopped before finishing (runner stopped or worker restarted)" } },
   );
   return orphans.length;
+}
+
+/** A revise (with its retries) that was already on its way when the push was stopped may take this long. */
+const PUSH_WIND_DOWN_MS = 6 * 60_000;
+
+/** A push cancelled before it started, or whose worker died after Pause, would show "pushing" forever. */
+async function settleStoppedPushes(storeId: Types.ObjectId | string) {
+  const pushing = await Batch.find({ storeId, status: "pushing" }).lean();
+  for (const b of pushing) {
+    // not started = only the gap between setting "pushing" and creating the job needs covering
+    const grace = b.push?.startedAt ? PUSH_WIND_DOWN_MS : 10_000;
+    if (Date.now() - new Date((b as any).updatedAt).getTime() < grace) continue;
+    const owners: Record<string, unknown>[] = [{ type: "push", "payload.batchId": String(b._id) }];
+    if (b.jobId) owners.push({ _id: b.jobId });
+    if (await Job.exists({ storeId, status: { $in: ["queued", "running"] }, $or: owners })) continue;
+    await Batch.updateOne(
+      { _id: b._id, status: "pushing" },
+      { $set: { status: "review", finishedAt: new Date(), "push.currentItemId": "", error: "push stopped before it finished - the rest wait for your review" } },
+    );
+  }
 }
 
 export async function recountBatch(batchId: Types.ObjectId) {
@@ -408,6 +429,20 @@ export async function pickNextItems(store: StoreDocument, size: number, cooldown
     .select("itemId")
     .lean();
   return rows.map((r) => r.itemId);
+}
+
+/**
+ * Why this batch may not push by itself right now, or "". Read fresh before every listing, so Pause
+ * and switching to Review take effect during the batch and during its push.
+ */
+async function autoPushBlocked(storeId: Types.ObjectId, trigger: string, shouldStop?: () => Promise<boolean>): Promise<string> {
+  if (await shouldStop?.()) return "paused or cancelled";
+  const now = await Store.findById(storeId).select("settings runner").lean();
+  if (!now) return "store was removed";
+  if (resolveSettings(now.settings as any).mode !== "auto") return "switched to Review mode";
+  // covers a batch the scheduler queued in the same moment the runner was paused
+  if (trigger === "schedule" && !now.runner?.enabled) return "runner paused";
+  return "";
 }
 
 export async function runBatch(
@@ -481,9 +516,14 @@ export async function runBatch(
   }
 
   await recountBatch(batch._id);
-  if (s.mode === "auto" && !correct) {
-    await pushProposals(store, deps, batch._id, ["proposed"]);
+  // the mode the batch began in (a resumed batch keeps it), and the store must still allow it
+  const autoPush = batch.mode === "auto" && !correct;
+  const blocked = () => autoPushBlocked(store._id, batch.trigger, opts.shouldStop);
+  const heldBack = autoPush ? await blocked() : "";
+  if (autoPush && !heldBack) {
+    await pushProposals(store, deps, batch._id, ["proposed"], blocked);
   } else {
+    if (heldBack) stopReason = `auto push stopped (${heldBack}) - the changes wait for your review`;
     await Batch.updateOne({ _id: batch._id }, { $set: { status: "review", finishedAt: new Date(), error: stopReason || undefined } });
   }
   if (stopReason) await Batch.updateOne({ _id: batch._id }, { $set: { error: stopReason } });
@@ -497,6 +537,8 @@ export async function pushProposals(
   deps: PipelineDeps,
   batchId: Types.ObjectId,
   statuses: ProposalStatus[] = ["approved"],
+  /** asked just before each listing is sent: a reason = send nothing more */
+  whyStop?: () => Promise<string>,
 ) {
   const s = resolveSettings(store.settings);
   const rows = await Proposal.find({ batchId, storeId: store._id, status: { $in: statuses } }).sort({ _id: 1 });
@@ -509,6 +551,7 @@ export async function pushProposals(
       },
     },
   );
+  let stopped = "";
   for (const p of rows) {
     const changes = (p.changes ?? {}) as ListingChanges;
     if (!Object.keys(changes).length) {
@@ -518,8 +561,12 @@ export async function pushProposals(
       continue;
     }
     await Batch.updateOne({ _id: batchId }, { $set: { "push.currentItemId": p.itemId } });
+    stopped = (await whyStop?.()) ?? "";
+    if (stopped) break;
     try {
-      const warnings = await deps.trading.reviseItem(p.itemId, changes, (p.before as EbayItem | undefined)?.site);
+      // also asked while eBay's client waits to retry (up to 30 min on a rate limit)
+      const giveUp = whyStop && (async () => Boolean((stopped = await whyStop())));
+      const warnings = await deps.trading.reviseItem(p.itemId, changes, (p.before as EbayItem | undefined)?.site, giveUp);
       p.status = "pushed";
       p.pushedAt = new Date();
       p.warnings = warnings;
@@ -530,6 +577,7 @@ export async function pushProposals(
       if (Object.keys(set).length) await Listing.updateOne({ storeId: store._id, itemId: p.itemId }, { $set: set });
       logger.info(`[${store.name}] pushed ${p.itemId}: ${Object.keys(changes).join(", ")}`);
     } catch (e: any) {
+      if (e instanceof CallStopped) break; // not sent again: it stays waiting for review
       p.status = "failed";
       p.error = String(e?.message ?? e);
       logger.error(`[${store.name}] push failed ${p.itemId}: ${p.error}`);
@@ -552,9 +600,12 @@ export async function pushProposals(
         finishedAt: new Date(),
         "push.currentItemId": "",
         "push.finishedAt": new Date(),
+        ...(stopped ? { error: `push stopped (${stopped}) - the changes not sent yet wait for your review` } : {}),
       },
     },
   );
+  // a push that ran to the end replaces the message of an earlier stopped one (other batch messages stay)
+  if (!stopped) await Batch.updateOne({ _id: batchId, error: /push stopped/ }, { $unset: { error: 1 } });
 }
 
 /** Restores title / price / item specifics from the snapshot taken before the change.

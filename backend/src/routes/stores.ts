@@ -150,10 +150,10 @@ router.post("/:id/runner", async (req, res) => {
   if (enabled) {
     store.runner.nextRunAt = new Date();
     store.runner.lastError = "";
-  } else {
-    await cancelPending(store._id);
   }
   await store.save();
+  // after the save, so the scheduler can't queue a new batch in between
+  if (!enabled) await cancelPending(store._id);
   res.json({ runner: store.runner });
 });
 

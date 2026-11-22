@@ -108,7 +108,7 @@ export function BatchProgress({ batch }: { batch: Batch }) {
     const pct = push.total ? Math.round((push.done / push.total) * 100) : 0;
     const left = eta(push.startedAt, push.done, push.total, now);
     return (
-      <Panel icon={<UploadCloud className="h-4 w-4 animate-pulse text-brand-600" />} title="Pushing approved changes to eBay…" right={`${pct}%`}>
+      <Panel icon={<UploadCloud className="h-4 w-4 animate-pulse text-brand-600" />} title="Pushing changes to eBay…" right={`${pct}%`}>
         <Bar value={push.done} total={push.total} />
         <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-slate-500">
           <span>
@@ -125,6 +125,16 @@ export function BatchProgress({ batch }: { batch: Batch }) {
   // finished recently -> show a summary for a few minutes
   if (push?.finishedAt && push.total && now - new Date(push.finishedAt).getTime() < 5 * 60_000) {
     const ok = push.done - push.failed;
+    if (push.done < push.total) {
+      return (
+        <Panel icon={<XCircle className="h-4 w-4 text-amber-600" />} title="Push stopped" right={`${push.done}/${push.total}`}>
+          <Bar value={push.done} total={push.total} />
+          <p className="mt-2 text-xs text-slate-500">
+            {ok} updated on eBay{push.failed ? `, ${push.failed} failed` : ""}. The other {push.total - push.done} were not sent and wait for your review.
+          </p>
+        </Panel>
+      );
+    }
     return (
       <Panel
         tone={push.failed ? "rose" : "emerald"}

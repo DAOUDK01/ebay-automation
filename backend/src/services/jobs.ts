@@ -17,3 +17,9 @@ export async function cancelPending(storeId: Types.ObjectId | string) {
     { $set: { status: "cancelled", finishedAt: new Date() } },
   );
 }
+
+/** True when the job was cancelled (Pause, the cancel link) or no longer exists. */
+export async function jobCancelled(jobId: Types.ObjectId | string): Promise<boolean> {
+  const job = await Job.findById(jobId).select("status").lean();
+  return !job || job.status === "cancelled";
+}

@@ -177,7 +177,7 @@ export default function SettingsPage() {
           </Field>
           <Field
             label="Mode"
-            hint={s.mode === "auto" ? "Changes go live at the end of every batch." : "Every batch waits for your approval."}
+            hint={s.mode === "auto" ? "Changes go live at the end of every batch. To stop: pause the runner, or switch back to Review and save." : "Every batch waits for your approval."}
           >
             <select className="input" value={s.mode} onChange={(e) => up("mode", e.target.value)}>
               <option value="review">Review (approve before pushing)</option>

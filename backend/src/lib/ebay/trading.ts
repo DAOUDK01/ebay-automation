@@ -200,10 +200,23 @@ export function buildReviseXml(itemId: string, changes: ListingChanges): string 
   return `<Item>${parts.join("")}</Item>${deleteFields.map((f) => `<DeleteField>${f}</DeleteField>`).join("")}`;
 }
 
+/** The caller gave up (Pause, cancel) while the call waited to retry: it was not sent again. */
+export class CallStopped extends Error {}
+
+/** The wait before a retry. With `giveUp`, it ends within seconds of the caller giving up. */
+async function retryWait(ms: number, giveUp?: () => Promise<boolean>) {
+  if (!giveUp) return sleep(ms);
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (await giveUp()) throw new CallStopped("stopped - not sent again");
+    await sleep(Math.min(2000, Math.max(1, until - Date.now())));
+  }
+}
+
 export class TradingClient {
   constructor(private getToken: () => Promise<string>, private siteId = 0) {}
 
-  async call(name: string, innerXml: string, retries = 3, siteId = this.siteId): Promise<any> {
+  async call(name: string, innerXml: string, retries = 3, siteId = this.siteId, giveUp?: () => Promise<boolean>): Promise<any> {
     const body =
       `<?xml version="1.0" encoding="utf-8"?><${name}Request xmlns="urn:ebay:apis:eBLBaseComponents">` +
       `<ErrorLanguage>en_US</ErrorLanguage><WarningLevel>High</WarningLevel>${innerXml}</${name}Request>`;
@@ -211,6 +224,7 @@ export class TradingClient {
     for (let attempt = 1; attempt <= retries; attempt++) {
       // outside the network retry: a rejected/expired account token is not a network blip - fail at once
       const token = await this.getToken();
+      if (attempt > 1 && (await giveUp?.())) throw new CallStopped("stopped - not sent again");
       let res: Response;
       try {
         res = await fetch(`${env.ebay.apiBase}/ws/api.dll`, {
@@ -229,13 +243,13 @@ export class TradingClient {
       } catch (e: any) {
         lastError = String(e?.message ?? e);
         logger.warn(`${name} network error, retry ${attempt}`, e);
-        if (attempt < retries) await sleep(10_000 * attempt);
+        if (attempt < retries) await retryWait(10_000 * attempt, giveUp);
         continue;
       }
       if (res.status >= 500) {
         lastError = `HTTP ${res.status}`;
         logger.warn(`${name} HTTP ${res.status}, retry ${attempt}`);
-        if (attempt < retries) await sleep(10_000 * attempt);
+        if (attempt < retries) await retryWait(10_000 * attempt, giveUp);
         continue;
       }
       const doc = parser.parse(await res.text());
@@ -248,7 +262,7 @@ export class TradingClient {
         .map((e) => `[${txt(e.ErrorCode)}] ${txt(e.LongMessage)}`);
       if (msgs.some((m) => m.startsWith("[518]"))) {
         logger.warn("eBay daily call limit reached - waiting 30 min");
-        await sleep(30 * 60_000);
+        await retryWait(30 * 60_000, giveUp);
         continue;
       }
       throw new EbayApiError(`${name} failed: ${msgs.join("; ") || `HTTP ${res.status}`}`);
@@ -335,8 +349,8 @@ export class TradingClient {
 
   /** Returns warning messages (if any). Throws on failure.
    *  `site` = the listing's <Site> from GetItem (e.g. "eBayMotors"), so the revise goes to the right eBay site. */
-  async reviseItem(itemId: string, changes: ListingChanges, site?: string): Promise<string[]> {
-    const root = await this.call("ReviseFixedPriceItem", buildReviseXml(itemId, changes), 3, siteIdFor(site, this.siteId));
+  async reviseItem(itemId: string, changes: ListingChanges, site?: string, giveUp?: () => Promise<boolean>): Promise<string[]> {
+    const root = await this.call("ReviseFixedPriceItem", buildReviseXml(itemId, changes), 3, siteIdFor(site, this.siteId), giveUp);
     return (root.Errors ?? []).map((e: any) => txt(e.LongMessage)).filter(Boolean);
   }
 }

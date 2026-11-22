@@ -10,7 +10,7 @@ import { Batch } from "./models/Batch";
 import { Job } from "./models/Job";
 import { resolveSettings, Store, type StoreDocument } from "./models/Store";
 import { monthSpend } from "./models/Usage";
-import { enqueue } from "./services/jobs";
+import { enqueue, jobCancelled } from "./services/jobs";
 import { defaultDeps, pushProposals, runBatch, syncIfDue, syncListings } from "./services/pipeline";
 import { runAccountSync, syncableModules } from "./services/accountSync";
 
@@ -94,7 +94,7 @@ async function runJob(job: InstanceType<typeof Job>) {
         itemIds: payload.itemIds,
         correct: payload.correct === true,
         trigger: payload.trigger ?? "manual",
-        shouldStop: async () => (await Job.findById(job._id).select("status").lean())?.status === "cancelled",
+        shouldStop: () => jobCancelled(job._id),
         jobId: job._id,
       });
       result = { batchId: batch?._id ?? null, number: batch?.number ?? null };
@@ -110,7 +110,9 @@ async function runJob(job: InstanceType<typeof Job>) {
     } else if (job.type === "account_sync") {
       result = { runs: await runAccountSync(store, payload.modules) };
     } else if (job.type === "push") {
-      await pushProposals(store, deps, new Types.ObjectId(String(payload.batchId)), ["approved"]);
+      await pushProposals(store, deps, new Types.ObjectId(String(payload.batchId)), ["approved"], async () =>
+        (await jobCancelled(job._id)) ? "cancelled" : "",
+      );
       result = { batchId: payload.batchId };
     }
     await Job.updateOne(
