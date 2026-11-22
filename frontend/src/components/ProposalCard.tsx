@@ -143,6 +143,7 @@ export function ProposalCard({ storeId, p, onChange }: { storeId: string; p: Pro
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={p.status} />
             {p.kind === "manual" && <Badge color="indigo">manual edit</Badge>}
+            {p.kind === "correction" && <Badge color="indigo">correction</Badge>}
             {p.suggestion?.confidence && <Badge color="blue">{p.suggestion.confidence} confidence</Badge>}
             {p.part?.label && (
               <span title={`${p.part.reason}${p.part.partNumber ? ` · title keeps part number ${p.part.partNumber}` : ""}`}>

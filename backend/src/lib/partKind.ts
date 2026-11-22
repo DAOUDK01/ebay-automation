@@ -253,6 +253,11 @@ export function adaptTitleTemplate(template: string, k: Pick<PartKind, "conditio
     .trim();
 }
 
+/** The badge on the A+ description's main photo. */
+export function partRibbon(k: Pick<PartKind, "condition" | "oemWording">): string {
+  return k.oemWording ? "Genuine OEM" : k.condition === "new" ? "Brand New" : CONDITION_LABEL[k.condition];
+}
+
 /** Short label for the review card, e.g. "New · Aftermarket (FEBEST)". */
 export function partLabel(k: PartKind): string {
   const origin = k.origin === "oem" ? "Genuine OEM" : k.origin === "aftermarket" ? `Aftermarket${k.brand ? ` (${k.brand})` : ""}` : "Brand unknown";

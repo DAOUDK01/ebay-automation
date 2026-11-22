@@ -19,7 +19,7 @@ const proposalSchema = new Schema(
     storeId: { type: Schema.Types.ObjectId, ref: "Store", required: true },
     /** null for manual edits made on the listing page */
     batchId: { type: Schema.Types.ObjectId, ref: "Batch", default: null, index: true },
-    kind: { type: String, enum: ["optimizer", "manual"], default: "optimizer" },
+    kind: { type: String, enum: ["optimizer", "manual", "correction"], default: "optimizer" },
     itemId: { type: String, required: true },
     status: { type: String, enum: PROPOSAL_STATUSES, required: true },
     before: { type: Schema.Types.Mixed, default: {} },

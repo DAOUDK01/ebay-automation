@@ -157,6 +157,8 @@ export interface Batch {
   status: "running" | "review" | "pushing" | "done" | "error";
   mode: "review" | "auto";
   trigger: "schedule" | "manual";
+  /** fixes wrong wording on live listings */
+  correct?: boolean;
   startedAt: string;
   finishedAt?: string;
   costUsd: number;
@@ -330,7 +332,7 @@ export interface Proposal {
     reason: string;
     label: string;
   } | null;
-  kind?: "optimizer" | "manual";
+  kind?: "optimizer" | "manual" | "correction";
   competitors?: { title: string; price: number; shipping: number | null; condition: string; url: string; sellerFeedback: number | null }[];
   error?: string;
   warnings?: string[];

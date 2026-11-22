@@ -11,7 +11,7 @@ import { keywords, rankRelated, type RelatedItem } from "../lib/related";
 import { buildFitmentRows, gatherFitmentEvidence, type FitmentDeps } from "../lib/fitment";
 import { analyzeShipping, withKg } from "../lib/shipping";
 import { checkCompatibility, checkPrice, checkSpecifics, checkTitle } from "../lib/guardrails";
-import { adaptTitleTemplate, classifyPart, CONDITION_LABEL, descriptionConflict, partLabel } from "../lib/partKind";
+import { adaptTitleTemplate, classifyPart, CONDITION_LABEL, descriptionConflict, partLabel, partRibbon } from "../lib/partKind";
 import { logger, sleep } from "../lib/logger";
 import { Batch } from "../models/Batch";
 import { Job } from "../models/Job";
@@ -19,6 +19,7 @@ import { Listing } from "../models/Listing";
 import { Proposal, type ProposalStatus } from "../models/Proposal";
 import { resolveSettings, Store, type StoreDocument, type StoreSettings } from "../models/Store";
 import { addUsage, monthSpend } from "../models/Usage";
+import { processCorrection } from "./corrections";
 
 export interface PipelineDeps {
   trading: Pick<TradingClient, "allActiveListings" | "getItem" | "reviseItem"> &
@@ -183,7 +184,7 @@ export function buildChanges(
         content: suggestion.description_content,
         title: changes.title ?? item.title,
         condition: item.condition,
-        ribbon: kind.oemWording ? "Genuine OEM" : kind.condition === "new" ? "Brand New" : CONDITION_LABEL[kind.condition],
+        ribbon: partRibbon(kind),
         pictures: item.pictures?.length ? item.pictures : item.imageUrl ? [item.imageUrl] : [],
         specifics: { ...item.itemSpecifics, ...(changes.itemSpecifics ?? {}) },
         compatibility: [...(item.compatibilityAll ?? item.compatibilitySample ?? []), ...(changes.compatibilityAdd ?? [])],
@@ -421,6 +422,8 @@ export async function runBatch(
     jobId?: Types.ObjectId | string;
     /** per-listing time limit (tests use a short one) */
     itemTimeoutMs?: number;
+    /** fix wrong wording on live listings instead of optimizing them */
+    correct?: boolean;
   } = {},
 ) {
   const s = resolveSettings(store.settings);
@@ -443,11 +446,12 @@ export async function runBatch(
     const number = (await Batch.countDocuments({ storeId: store._id })) + 1;
     batch = await Batch.create({
       storeId: store._id, number, mode: s.mode, trigger: opts.trigger ?? "manual", counts: { total: ids.length },
-      jobId: opts.jobId ?? null, itemIds: ids,
+      jobId: opts.jobId ?? null, itemIds: ids, correct: opts.correct ?? false,
     });
     logger.info(`[${store.name}] batch #${number}: ${ids.length} listings, mode=${s.mode}`);
   }
 
+  const correct = batch.correct;
   let stopReason = "";
   for (let i = 0; i < ids.length; i++) {
     if (opts.shouldStop && (await opts.shouldStop())) {
@@ -455,7 +459,8 @@ export async function runBatch(
       break;
     }
     try {
-      await withTimeout(processItem(store, s, deps, batch._id, ids[i]), opts.itemTimeoutMs ?? ITEM_TIMEOUT_MS, "eBay or Claude didn't answer in time - try this listing again");
+      const work: Promise<unknown> = correct ? processCorrection(store, deps, batch._id, ids[i]) : processItem(store, s, deps, batch._id, ids[i]);
+      await withTimeout(work, opts.itemTimeoutMs ?? ITEM_TIMEOUT_MS, "eBay or Claude didn't answer in time - try this listing again");
       await Listing.updateOne(
         { storeId: store._id, itemId: ids[i] },
         { $set: { lastProcessedAt: new Date() }, $unset: { lastErrorAt: 1 } },
@@ -471,11 +476,12 @@ export async function runBatch(
       await Listing.updateOne({ storeId: store._id, itemId: ids[i] }, { $set: { lastErrorAt: new Date() } });
     }
     await recountBatch(batch._id);
-    if (i < ids.length - 1) await deps.sleep(s.gapBetweenListingsSec * 1000);
+    // the gap paces Claude + research; a correction is a single eBay read
+    if (i < ids.length - 1) await deps.sleep(correct ? 1000 : s.gapBetweenListingsSec * 1000);
   }
 
   await recountBatch(batch._id);
-  if (s.mode === "auto") {
+  if (s.mode === "auto" && !correct) {
     await pushProposals(store, deps, batch._id, ["proposed"]);
   } else {
     await Batch.updateOne({ _id: batch._id }, { $set: { status: "review", finishedAt: new Date(), error: stopReason || undefined } });

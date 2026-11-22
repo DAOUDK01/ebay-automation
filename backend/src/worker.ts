@@ -92,6 +92,7 @@ async function runJob(job: InstanceType<typeof Job>) {
       const batch = await runBatch(fresh, deps, {
         limit: payload.limit,
         itemIds: payload.itemIds,
+        correct: payload.correct === true,
         trigger: payload.trigger ?? "manual",
         shouldStop: async () => (await Job.findById(job._id).select("status").lean())?.status === "cancelled",
         jobId: job._id,

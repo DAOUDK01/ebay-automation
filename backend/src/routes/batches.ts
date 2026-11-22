@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { FitmentRow } from "../lib/ebay/types";
 import { toCompatRows } from "../lib/fitment";
+import type { Types } from "mongoose";
 import { z } from "zod";
 import { loadStore } from "../middleware/auth";
 import { HttpError, parseBody } from "../middleware/error";
@@ -8,6 +9,7 @@ import { Batch } from "../models/Batch";
 import { Job } from "../models/Job";
 import { Proposal, PROPOSAL_STATUSES, type ProposalStatus } from "../models/Proposal";
 import { enqueue } from "../services/jobs";
+import { findMisdescribed } from "../services/corrections";
 import { defaultDeps, recountBatch, revertProposal, settleOrphanBatches } from "../services/pipeline";
 
 export const batchesRouter = Router({ mergeParams: true });
@@ -25,6 +27,28 @@ batchesRouter.get("/", async (req, res) => {
     Batch.countDocuments({ storeId: store._id }),
   ]);
   res.json({ items, total, page, pageSize });
+});
+
+const pendingCorrection = (storeId: Types.ObjectId) =>
+  Job.exists({ storeId, type: "batch", status: { $in: ["queued", "running"] }, "payload.correct": true });
+
+/** Live listings that an earlier push misdescribed (a new part as "OEM Used"). */
+batchesRouter.get("/corrections", async (req, res) => {
+  const store = await loadStore(req);
+  const [found, queued] = await Promise.all([findMisdescribed(store._id), pendingCorrection(store._id)]);
+  res.json({ count: found.length, queued: Boolean(queued) });
+});
+
+/** Queue a batch that proposes just the wording fix for them. Never pushes: it waits for review in any mode. */
+batchesRouter.post("/corrections", async (req, res) => {
+  const store = await loadStore(req);
+  if (req.body?.confirm !== true) throw new HttpError(400, "Please confirm creating the corrections");
+  if (await pendingCorrection(store._id)) throw new HttpError(409, "The corrections are already queued");
+  const itemIds = (await findMisdescribed(store._id)).map((f) => f.itemId).slice(0, 200);
+  if (!itemIds.length) throw new HttpError(400, "No live listings need correcting");
+  // not enqueue(): that would fold it into whichever batch is already running
+  const job = await Job.create({ storeId: store._id, type: "batch", payload: { itemIds, trigger: "manual", correct: true }, status: "queued", runAt: new Date() });
+  res.status(202).json({ job, count: itemIds.length });
 });
 
 batchesRouter.get("/:batchId", async (req, res) => {
@@ -70,7 +94,8 @@ batchesRouter.post("/:batchId/retry-errors", async (req, res) => {
   const failed = await Proposal.find({ batchId, storeId: store._id, status: "error" }).select("itemId").lean();
   const itemIds = [...new Set(failed.map((p) => p.itemId))];
   if (!itemIds.length) throw new HttpError(400, "This batch has no failed listings");
-  const { job, duplicate } = await enqueue(store._id, "batch", { itemIds, trigger: "manual" });
+  const correct = Boolean((await Batch.findOne({ _id: batchId, storeId: store._id }).select("correct").lean())?.correct);
+  const { job, duplicate } = await enqueue(store._id, "batch", { itemIds, trigger: "manual", correct });
   if (duplicate) throw new HttpError(409, "Another batch is already queued or running - try again when it finishes");
   res.status(202).json({ job, count: itemIds.length });
 });
@@ -98,7 +123,7 @@ batchesRouter.post("/:batchId/redo", async (req, res) => {
   const already = await Job.exists({ storeId: store._id, type: "batch", status: { $in: ["queued", "running"] }, "payload.redoOf": batchId });
   if (already) throw new HttpError(409, "This batch is already queued to re-run");
   const queuedBefore = await Job.countDocuments({ storeId: store._id, type: "batch", status: { $in: ["queued", "running"] } });
-  const job = await Job.create({ storeId: store._id, type: "batch", payload: { itemIds, trigger: "manual", redoOf: batchId }, status: "queued", runAt: new Date() });
+  const job = await Job.create({ storeId: store._id, type: "batch", payload: { itemIds, trigger: "manual", redoOf: batchId, correct: batch.correct }, status: "queued", runAt: new Date() });
   const r = await Proposal.updateMany({ batchId: batch._id, status: { $in: ["proposed", "approved"] } }, { $set: { status: "rejected" } });
   await recountBatch(batch._id as any);
   res.status(202).json({ job, count: itemIds.length, rejected: r.modifiedCount, queuedBehind: queuedBefore });

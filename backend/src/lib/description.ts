@@ -79,7 +79,7 @@ export function originalNotes(html?: string): string {
   return descriptionToText(html);
 }
 
-const esc = (s: string) =>
+export const esc = (s: string) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** eBay doesn't allow links or contact details that take buyers off eBay. */

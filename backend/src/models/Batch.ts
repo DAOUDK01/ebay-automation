@@ -12,6 +12,8 @@ const batchSchema = new Schema(
     /** the job that runs it + its listings: a job re-run after a worker restart continues this batch */
     jobId: { type: Schema.Types.ObjectId, default: null, index: true },
     itemIds: { type: [String], default: [] },
+    /** fixes wrong wording on live listings (no Claude); always waits for review */
+    correct: { type: Boolean, default: false },
     startedAt: { type: Date, default: Date.now },
     finishedAt: Date,
     costUsd: { type: Number, default: 0 },
