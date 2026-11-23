@@ -67,6 +67,10 @@ export interface AccountModule {
   router?: Router;
   /** background refresh from eBay, run by account_sync jobs */
   sync?: (ctx: SyncContext) => Promise<SyncResult>;
+  /** expensive syncs: scheduled runs skip the module until this long after its last success (a manual refresh runs it) */
+  minIntervalMin?: number;
+  /** stop the module's sync after this long (otherwise only the whole run's limit and the idle limit in services/accountSync apply) */
+  timeLimitMin?: number;
   /** cheap counts from the local database for badges/overview */
   counts?: (store: StoreDocument) => Promise<Counts>;
 }

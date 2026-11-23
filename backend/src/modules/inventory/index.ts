@@ -4,7 +4,7 @@
  */
 import type { AccountModule } from "../types";
 import { inventoryRouter } from "./routes";
-import { inventoryCounts, syncInventory } from "./service";
+import { INVENTORY_EVERY_MIN, INVENTORY_TIME_LIMIT_MIN, inventoryCounts, syncInventory } from "./service";
 
 const inventory: AccountModule = {
   key: "inventory",
@@ -14,6 +14,8 @@ const inventory: AccountModule = {
   router: inventoryRouter(),
   sync: syncInventory,
   counts: inventoryCounts,
+  minIntervalMin: INVENTORY_EVERY_MIN,
+  timeLimitMin: INVENTORY_TIME_LIMIT_MIN,
 };
 
 export default inventory;

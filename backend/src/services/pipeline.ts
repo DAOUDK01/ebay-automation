@@ -3,7 +3,7 @@ import { Types } from "mongoose";
 import { suggestImprovements, type ClaudeSuggestion } from "../lib/claude";
 import { RestClient } from "../lib/ebay/rest";
 import { storeToken } from "../lib/ebay/sell";
-import { CallStopped, TradingClient } from "../lib/ebay/trading";
+import { CallStopped, EbayRateLimited, TradingClient } from "../lib/ebay/trading";
 import type { EbayItem, FitmentRow, ListingChanges, ShippingAnalysis, ShippingPolicy } from "../lib/ebay/types";
 import { groupFitment, hasContent, isAplus, renderAplus } from "../lib/description";
 import { keywords, rankRelated, type RelatedItem } from "../lib/related";
@@ -501,6 +501,11 @@ export async function runBatch(
     } catch (e: any) {
       if (e instanceof BudgetExceeded) {
         stopReason = e.message;
+        break;
+      }
+      // every other listing would hit the same limit: stop, and leave this one unmarked so a later batch takes it
+      if (e instanceof EbayRateLimited) {
+        stopReason = `${e.message} - batch stopped; the rest are picked up by a later batch`;
         break;
       }
       logger.error(`[${store.name}] ${ids[i]} failed`, e);

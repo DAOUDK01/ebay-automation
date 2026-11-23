@@ -82,27 +82,57 @@ export function soldListItems(sold: any): any[] {
 }
 
 type ListName = "ActiveList" | "UnsoldList" | "SoldList";
-export const MAX_PAGES = 25;
+/** Only a stop for a runaway pager (500 pages = 100,000 listings); reaching it counts as an incomplete read. */
+export const MAX_PAGES = 500;
 
-/** Every row of one GetMyeBaySelling list (paged, 200 per page). */
-export async function sellingList(t: Trading, list: ListName): Promise<StockRow[]> {
-  const out: StockRow[] = [];
+export interface SellingList {
+  rows: StockRow[];
+  /** every page eBay announced was read */
+  complete: boolean;
+  /** ActiveList: eBay's TotalNumberOfEntries minus the distinct items read (> 0 = listings moved between pages while reading) */
+  missing: number;
+  /** eBay's TotalNumberOfEntries / TotalNumberOfPages (0 = not reported) */
+  total: number;
+  totalPages: number;
+  /** GetMyeBaySelling calls made */
+  calls: number;
+}
+
+/** Every row of one GetMyeBaySelling list (paged, 200 per page), and whether the read was complete. */
+export async function sellingList(t: Trading, list: ListName, maxPages = MAX_PAGES): Promise<SellingList> {
+  const rows: StockRow[] = [];
   const status: InventoryStatus = list === "ActiveList" ? "active" : list === "UnsoldList" ? "unsold" : "ended";
-  for (let page = 1; page <= MAX_PAGES; page++) {
+  let complete = false;
+  let total = 0;
+  let totalPages = 0;
+  let calls = 0;
+  for (let page = 1; page <= maxPages; page++) {
     const root = await t.call(
       "GetMyeBaySelling",
       `<${list}><Include>true</Include>${list === "ActiveList" ? "" : "<DurationInDays>60</DurationInDays>"}` +
         `<Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></${list}>` +
         `<DetailLevel>ReturnAll</DetailLevel>`,
     );
+    calls++;
     const block = root[list];
-    if (!block) break;
+    // eBay leaves out an empty list; a block missing from a later page means the read broke off
+    if (!block) {
+      complete = page === 1;
+      break;
+    }
     const items = list === "SoldList" ? soldListItems(block) : arr(block.ItemArray?.Item);
-    out.push(...items.map((it) => parseSellingItem(it, status)).filter((r) => r.itemId));
-    const pages = num(block.PaginationResult?.TotalNumberOfPages);
-    if (!items.length || page >= pages) break;
+    rows.push(...items.map((it) => parseSellingItem(it, status)).filter((r) => r.itemId));
+    totalPages = num(block.PaginationResult?.TotalNumberOfPages);
+    total = num(block.PaginationResult?.TotalNumberOfEntries);
+    if (page >= totalPages) {
+      complete = true;
+      break;
+    }
+    if (!items.length) break; // eBay announced more pages but sent an empty one
   }
-  return out;
+  // SoldList counts transactions, not items, so only the active/unsold lists can be checked against eBay's total
+  const missing = list !== "SoldList" && total ? Math.max(0, total - new Set(rows.map((r) => r.itemId)).size) : 0;
+  return { rows, complete, missing, total, totalPages, calls };
 }
 
 /** Merge the three lists into one row per item: active wins, then unsold, then ended (sold). */

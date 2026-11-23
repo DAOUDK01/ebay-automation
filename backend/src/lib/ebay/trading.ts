@@ -20,6 +20,13 @@ const parser = new XMLParser({
 
 export class EbayApiError extends Error {}
 
+/** eBay answered 518: the app's call limit is used up. Not retried (only a push that can be stopped waits). */
+export class EbayRateLimited extends EbayApiError {
+  constructor(public callName: string, detail: string) {
+    super(`eBay's call limit for this app is used up (${callName}, error 518) - not retried. ${detail}`.trim());
+  }
+}
+
 /** Trading API <Site> code -> numeric site id (header X-EBAY-API-SITEID). eBay Motors items live on site 100. */
 const SITE_IDS: Record<string, number> = {
   US: 0, eBayMotors: 100, Canada: 2, UK: 3, Australia: 15, Austria: 16, France: 71, Germany: 77,
@@ -261,6 +268,9 @@ export class TradingClient {
         .filter((e) => txt(e.SeverityCode) === "Error")
         .map((e) => `[${txt(e.ErrorCode)}] ${txt(e.LongMessage)}`);
       if (msgs.some((m) => m.startsWith("[518]"))) {
+        // Waiting 30 min (x3) inside a job froze the worker for every store. Only a caller that can give up
+        // mid-wait (a push, via Pause/cancel) waits; reads fail at once and their job backs off instead.
+        if (!giveUp) throw new EbayRateLimited(name, msgs.find((m) => m.startsWith("[518]"))!.slice(6));
         logger.warn("eBay daily call limit reached - waiting 30 min");
         await retryWait(30 * 60_000, giveUp);
         continue;

@@ -11,6 +11,10 @@ const syncStateSchema = new Schema(
     cursor: { type: Schema.Types.Mixed, default: null },
     summary: { type: String, default: "" },
     error: { type: String, default: "" },
+    /** failed runs in a row (0 after a success) - sets how long the module backs off */
+    failures: { type: Number, default: 0 },
+    /** background runs skip the module until then (eBay call limit, or a failed long read) */
+    backoffUntil: { type: Date, default: null },
   },
   { timestamps: true, minimize: false },
 );
