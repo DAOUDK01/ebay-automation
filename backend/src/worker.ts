@@ -111,7 +111,14 @@ async function runJob(job: InstanceType<typeof Job>) {
         );
       }
     } else if (job.type === "account_sync") {
-      result = { runs: await runAccountSync(store, payload.modules) };
+      result = {
+        runs: await runAccountSync(store, payload.modules, undefined, undefined, {
+          // "Sync now" / Refresh: run modules that are backing off or not due yet (e.g. inventory's full read)
+          force: payload.trigger === "manual",
+          // the cancel link takes effect within seconds, also mid-module
+          shouldStop: () => jobCancelled(job._id),
+        }),
+      };
     } else if (job.type === "push") {
       await pushProposals(store, deps, new Types.ObjectId(String(payload.batchId)), ["approved"], async () =>
         (await jobCancelled(job._id)) ? "cancelled" : "",
