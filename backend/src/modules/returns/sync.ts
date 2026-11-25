@@ -3,7 +3,7 @@ import type { Types } from "mongoose";
 import type { PostOrderClient } from "../../lib/ebay/sell";
 import { Listing } from "../../models/Listing";
 import type { SyncContext, SyncResult } from "../types";
-import { DETAIL_PATH, MAPPERS, mapTimeline, searchAll, summaryFromDetail, type MappedCase } from "./ebay";
+import { DETAIL_PATH, MAPPERS, mapTimeline, searchAll, searchWindows, summaryFromDetail, type MappedCase } from "./ebay";
 import { POST_ORDER_KINDS, PostOrderCase, type PostOrderKind } from "./model";
 
 const DAY = 86_400_000;
@@ -73,10 +73,17 @@ export async function syncReturns(ctx: SyncContext): Promise<SyncResult> {
   for (const kind of POST_ORDER_KINDS) {
     try {
       const from = await searchFrom(ctx.store._id, kind, cursorAt, now);
-      const raw = await searchAll(ctx.clients.postOrder, kind, from);
-      const { created } = await upsertCases(ctx.store._id, raw.map(MAPPERS[kind]), now);
-      parts.push(`${raw.length} ${LABEL[kind]}${created ? ` (${created} new)` : ""}`);
-      ctx.log(`${raw.length} ${LABEL[kind]} since ${from.toISOString().slice(0, 10)}`);
+      // windows meet at their edges: a row created exactly there comes back twice
+      const rows = new Map<string, MappedCase>();
+      for (const w of searchWindows(from, now)) {
+        for (const r of await searchAll(ctx.clients.postOrder, kind, w.from, w.to)) {
+          const m = MAPPERS[kind](r);
+          rows.set(m.ebayId || `${rows.size}`, m);
+        }
+      }
+      const { created } = await upsertCases(ctx.store._id, [...rows.values()], now);
+      parts.push(`${rows.size} ${LABEL[kind]}${created ? ` (${created} new)` : ""}`);
+      ctx.log(`${rows.size} ${LABEL[kind]} since ${from.toISOString().slice(0, 10)}`);
     } catch (e: any) {
       errors.push(`${LABEL[kind]}: ${e?.message ?? e}`);
     }

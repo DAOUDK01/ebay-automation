@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
+import { SyncStatus } from "@/components/finances/SyncStatus";
 import { Empty, Pagination, Spinner, Stat, cx } from "@/components/ui";
 import { fetcher, money, timeAgo } from "@/lib/api";
 import { humanize, KIND_LABEL, type PostOrderCase, type ReturnsInboxResponse } from "@/lib/returns";
@@ -41,8 +42,11 @@ export function ReturnsInbox({ storeId }: { storeId: string }) {
   }, [data, selected]);
 
   const s = data?.summary;
+  // never loaded from eBay: "Nothing open" would be misleading
+  const notLoaded = data && !data.sync?.lastSuccessAt;
   return (
     <div className="space-y-4">
+      <SyncStatus storeId={storeId} module="returns" sync={data?.sync} onQueued={() => setTimeout(() => mutate(), 30_000)} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Open returns" value={s?.open.return ?? "—"} />
         <Stat label="Cancellation requests" value={s?.open.cancellation ?? "—"} />
@@ -98,9 +102,15 @@ export function ReturnsInbox({ storeId }: { storeId: string }) {
               <Spinner />
             </div>
           ) : !data.items.length ? (
-            <Empty title={state === "open" ? "Nothing open" : "Nothing here"}>
-              {state === "open" ? "No returns, cancellations or cases need you right now." : "Try another filter."}
-            </Empty>
+            notLoaded ? (
+              <Empty title="Not loaded from eBay yet">
+                {data.sync?.error ? "The last refresh from eBay failed (see above), so this list may be incomplete." : "Returns, cancellations and cases appear after the first refresh."}
+              </Empty>
+            ) : (
+              <Empty title={state === "open" ? "Nothing open" : "Nothing here"}>
+                {state === "open" ? "No returns, cancellations or cases need you right now." : "Try another filter."}
+              </Empty>
+            )
           ) : (
             <>
               <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">

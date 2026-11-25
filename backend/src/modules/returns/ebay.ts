@@ -1,7 +1,8 @@
 /**
  * Post-Order API v2: mapping eBay's JSON to our PostOrderCase rows (pure functions, tested) and the
  * request payloads for seller actions (also pure, so tests check exactly what would be sent).
- * Search pages are 1-based: `offset` = page number, `limit` = page size.
+ * Searches: `offset` = how many records to skip (0 = first page), `limit` = page size. A start date without
+ * an end date searches only the 90 days after it, so every search sends both, at most 90 days apart.
  */
 import type { PostOrderClient } from "../../lib/ebay/sell";
 import type { PostOrderKind } from "./model";
@@ -172,19 +173,42 @@ export function mapTimeline(kind: PostOrderKind, detail: any): TimelineEvent[] {
 // Searches
 
 export const SEARCH = {
-  return: { path: "/post-order/v2/return/search", key: "members", from: "creation_date_range_from", extra: { role: "SELLER" } },
-  cancellation: { path: "/post-order/v2/cancellation/search", key: "cancellations", from: "creation_date_range_from", extra: {} },
-  case: { path: "/post-order/v2/casemanagement/search", key: "members", from: "case_creation_date_range_from", extra: {} },
+  return: { path: "/post-order/v2/return/search", key: "members", from: "creation_date_range_from", to: "creation_date_range_to", extra: { role: "SELLER" } },
+  cancellation: { path: "/post-order/v2/cancellation/search", key: "cancellations", from: "creation_date_range_from", to: "creation_date_range_to", extra: { role: "SELLER" } },
+  case: { path: "/post-order/v2/casemanagement/search", key: "members", from: "case_creation_date_range_from", to: "case_creation_date_range_to", extra: {} },
 } as const;
+
+/** eBay searches at most 90 days from a start date: split [from, to] into windows no longer than that. */
+export const SEARCH_WINDOW_DAYS = 90;
+export function searchWindows(from: Date, to: Date, days = SEARCH_WINDOW_DAYS): { from: Date; to: Date }[] {
+  const out: { from: Date; to: Date }[] = [];
+  for (let start = from.getTime(); start < to.getTime(); start += days * 86_400_000) {
+    out.push({ from: new Date(start), to: new Date(Math.min(start + days * 86_400_000, to.getTime())) });
+  }
+  return out;
+}
 
 export const MAPPERS: Record<PostOrderKind, (raw: any) => MappedCase> = { return: mapReturn, cancellation: mapCancellation, case: mapCase };
 
-/** Every row of one search created since `from` (pages until done; at most `maxPages`). */
-export async function searchAll(client: Pick<PostOrderClient, "get">, kind: PostOrderKind, from: Date, pageSize = 50, maxPages = 20): Promise<any[]> {
+/** Every row of one search created between `from` and `to` (pages until done; at most `maxPages`). */
+export async function searchAll(
+  client: Pick<PostOrderClient, "get">,
+  kind: PostOrderKind,
+  from: Date,
+  to: Date,
+  pageSize = 50,
+  maxPages = 20,
+): Promise<any[]> {
   const cfg = SEARCH[kind];
   const out: any[] = [];
   for (let page = 1; page <= maxPages; page++) {
-    const res: any = await client.get(cfg.path, { ...cfg.extra, [cfg.from]: from.toISOString(), limit: pageSize, offset: page });
+    const res: any = await client.get(cfg.path, {
+      ...cfg.extra,
+      [cfg.from]: from.toISOString(),
+      [cfg.to]: to.toISOString(),
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    });
     const rows: any[] = res?.[cfg.key] ?? [];
     out.push(...rows);
     const pages = Number(res?.paginationOutput?.totalPages ?? 0);

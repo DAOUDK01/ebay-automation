@@ -1,3 +1,5 @@
+import type { SyncInfo } from "./finances";
+
 /** Returns, cancellations and cases (backend module: src/modules/returns). */
 
 export type PostOrderKind = "return" | "cancellation" | "case";
@@ -49,6 +51,8 @@ export interface ReturnsInboxResponse {
   page: number;
   pageSize: number;
   summary: { open: Record<PostOrderKind, number>; dueSoon: number; overdue: number };
+  /** the last background refresh from eBay (null = never ran) */
+  sync: SyncInfo | null;
 }
 
 export interface ReturnDetailResponse {

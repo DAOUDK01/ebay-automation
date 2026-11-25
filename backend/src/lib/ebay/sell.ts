@@ -31,11 +31,19 @@ const qs = (q?: Query) => {
   return s ? `?${s}` : "";
 };
 
-/** First readable message from an eBay error body ({ errors: [{ message, longMessage }] }). */
-function errorMessage(body: any, status: number): string {
-  const e = body?.errors?.[0] ?? body?.error ?? body;
-  const msg = e?.longMessage || e?.message || e?.error_description || (typeof body === "string" ? body : "");
-  return `eBay API ${status}: ${String(msg || "request failed").slice(0, 400)}`;
+/**
+ * First readable message from an eBay error body: REST APIs send { errors: [...] }, the Post-Order API
+ * { error: [...] }, OAuth { error, error_description }. The parameter eBay names is kept (it says what was wrong).
+ */
+export function errorMessage(body: any, status: number): string {
+  const list = Array.isArray(body?.errors) ? body.errors : Array.isArray(body?.error) ? body.error : null;
+  const e = list ? list[0] : body?.error ?? body;
+  const msg = String(e?.longMessage || e?.message || body?.error_description || (typeof body === "string" ? body : "") || "");
+  const params = (Array.isArray(e?.parameter) ? e.parameter : Array.isArray(e?.parameters) ? e.parameters : [])
+    .map((p: any) => (p?.name ? `${p.name}: ${p.value ?? ""}` : String(p?.value ?? "")))
+    .filter(Boolean);
+  const detail = msg ? `${msg}${params.length ? ` (${params.join(", ")})` : ""}${e?.errorId ? ` [${e.errorId}]` : ""}` : "request failed";
+  return `eBay API ${status}: ${detail.slice(0, 400)}`;
 }
 
 abstract class BaseClient {

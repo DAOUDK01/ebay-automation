@@ -10,10 +10,12 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../src/app";
 import { encrypt } from "../src/lib/crypto";
 import { USER_SCOPES } from "../src/lib/ebay/auth";
+import { errorMessage } from "../src/lib/ebay/sell";
+import { SyncState } from "../src/models/SyncState";
 import { Listing } from "../src/models/Listing";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../src/models/Store";
 import returnsModule, { returnsCounts } from "../src/modules/returns";
-import { actions, mapCancellation, mapCase, mapReturn, mapTimeline } from "../src/modules/returns/ebay";
+import { actions, mapCancellation, mapCase, mapReturn, mapTimeline, searchAll } from "../src/modules/returns/ebay";
 import { PostOrderCase } from "../src/modules/returns/model";
 import { availableActions, buildAction, deps } from "../src/modules/returns/router";
 import { searchFrom, syncReturns } from "../src/modules/returns/sync";
@@ -97,9 +99,9 @@ function fakePostOrder(pages: Record<string, any[]>) {
     calls,
     async get(path: string, query?: any) {
       calls.push({ method: "GET", path, query });
-      if (path.includes("/return/search")) return query.offset === 1 ? { members: pages.return ?? [], paginationOutput: { totalPages: 1 } } : { members: [] };
-      if (path.includes("/cancellation/search")) return { cancellations: query.offset === 1 ? pages.cancellation ?? [] : [], paginationOutput: { totalPages: 1 } };
-      if (path.includes("/casemanagement/search")) return { members: query.offset === 1 ? pages.case ?? [] : [], paginationOutput: { totalPages: 1 } };
+      if (path.includes("/return/search")) return query.offset === 0 ? { members: pages.return ?? [], paginationOutput: { totalPages: 1 } } : { members: [] };
+      if (path.includes("/cancellation/search")) return { cancellations: query.offset === 0 ? pages.cancellation ?? [] : [], paginationOutput: { totalPages: 1 } };
+      if (path.includes("/casemanagement/search")) return { members: query.offset === 0 ? pages.case ?? [] : [], paginationOutput: { totalPages: 1 } };
       if (path.startsWith("/post-order/v2/return/")) {
         return {
           summary: { ...RETURN, state: "RETURN_ACCEPTED", status: "RETURN_ACCEPTED" },
@@ -189,6 +191,55 @@ test("sync: search window starts at the cursor minus overlap, or the oldest open
   assert.equal((await searchFrom(store._id, "case", null, now)).toISOString(), "2026-07-23T00:00:00.000Z", "first sync: 120 days");
 });
 
+test("search: every window ends by today, none longer than 90 days (eBay searches only 90 days from a lone start date)", async () => {
+  const store = await makeStore();
+  const po = fakePostOrder({});
+  const before = Date.now();
+  await syncReturns({ store, clients: { postOrder: po } as any, cursor: null, lastSuccessAt: null, log: () => {} });
+  const DAY = 86_400_000;
+  for (const [kind, fromKey, toKey] of [
+    ["/return/search", "creation_date_range_from", "creation_date_range_to"],
+    ["/cancellation/search", "creation_date_range_from", "creation_date_range_to"],
+    ["/casemanagement/search", "case_creation_date_range_from", "case_creation_date_range_to"],
+  ]) {
+    const qs = po.calls.filter((c) => c.path.includes(kind)).map((c) => c.query);
+    assert.ok(qs.length >= 2, `${kind}: 120 days need at least two windows`);
+    for (const q of qs) {
+      assert.ok(q[toKey], `${kind}: sends ${toKey}`);
+      const span = Date.parse(q[toKey]) - Date.parse(q[fromKey]);
+      assert.ok(span > 0 && span <= 90 * DAY, `${kind}: window of ${span / DAY} days`);
+    }
+    const ends = qs.map((q) => Date.parse(q[toKey]));
+    assert.ok(Math.max(...ends) >= before, `${kind}: the last window reaches today`);
+    const starts = qs.map((q) => Date.parse(q[fromKey]));
+    assert.ok(Math.min(...starts) <= before - 119 * DAY, `${kind}: covers the 120-day lookback`);
+  }
+});
+
+test("search: pages by records to skip (offset 0, 50, 100...), so the first result isn't lost", async () => {
+  const rows = Array.from({ length: 120 }, (_, i) => ({ ...RETURN, returnId: String(9000 + i) }));
+  const offsets: number[] = [];
+  const client = {
+    async get(_path: string, q: any) {
+      offsets.push(q.offset);
+      return { members: rows.slice(q.offset, q.offset + q.limit), paginationOutput: { totalPages: 3 } };
+    },
+  };
+  const found = await searchAll(client, "return", new Date(Date.now() - 86_400_000), new Date());
+  assert.deepEqual(offsets, [0, 50, 100]);
+  assert.equal(found.length, 120);
+  assert.equal(found[0].returnId, "9000");
+});
+
+test("eBay's Post-Order error body is shown, not just 'request failed'", () => {
+  const body = {
+    error: [{ errorId: 1501, domain: "API_CANCELLATION", severity: "ERROR", category: "REQUEST", message: "Invalid date range", parameter: [{ name: "creation_date_range_from", value: "x" }] }],
+  };
+  assert.equal(errorMessage(body, 400), "eBay API 400: Invalid date range (creation_date_range_from: x) [1501]");
+  assert.equal(errorMessage({ errors: [{ errorId: 2, message: "Bad", longMessage: "Bad thing" }] }, 400), "eBay API 400: Bad thing [2]");
+  assert.equal(errorMessage(null, 400), "eBay API 400: request failed");
+});
+
 test("sync: a failing search fails the run (cursor not advanced) but saves the others", async () => {
   const store = await makeStore();
   const po = fakePostOrder({ return: [RETURN] });
@@ -252,6 +303,9 @@ test("API: inbox filters, detail, actions need confirm and hit eBay once", async
 
   const open = await get("");
   assert.equal(open.total, 3);
+  assert.equal(open.sync, null, "not synced by the worker yet");
+  await SyncState.create({ storeId: store._id, module: "returns", lastRunAt: new Date(), error: "cancellations: eBay API 400: Invalid date range" });
+  assert.match((await get("")).sync.error, /Invalid date range/, "the page can say why it's empty");
   assert.equal(open.items[0].ebayId, "5100777", "overdue case first");
   assert.equal(open.items[0].raw, undefined, "raw JSON not in the list");
   assert.deepEqual(open.summary, { open: { return: 1, cancellation: 1, case: 1 }, dueSoon: 2, overdue: 1 });

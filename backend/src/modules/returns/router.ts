@@ -9,6 +9,7 @@ import { clientsFor, type StoreClients } from "../../lib/ebay/sell";
 import { loadStore } from "../../middleware/auth";
 import { HttpError, parseBody } from "../../middleware/error";
 import type { StoreDocument } from "../../models/Store";
+import { SyncState } from "../../models/SyncState";
 import { actions, type PostOrderRequest } from "./ebay";
 import { POST_ORDER_KINDS, PostOrderCase, type PostOrderKind } from "./model";
 import { refreshDetail } from "./sync";
@@ -63,7 +64,10 @@ router.get("/", async (req, res) => {
     PostOrderCase.countDocuments(filter),
     summaryFor(store, now, soon),
   ]);
-  res.json({ items: rows, total, page, pageSize, summary });
+  // so an empty inbox can say whether it is really empty or eBay couldn't be read
+  const st = await SyncState.findOne({ storeId: store._id, module: "returns" }).lean();
+  const sync = st ? { lastSuccessAt: st.lastSuccessAt ?? null, lastRunAt: st.lastRunAt ?? null, summary: st.summary ?? "", error: st.error ?? "" } : null;
+  res.json({ items: rows, total, page, pageSize, summary, sync });
 });
 
 async function summaryFor(store: StoreDocument, now: Date, soon: Date) {
