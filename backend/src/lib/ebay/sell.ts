@@ -8,8 +8,8 @@
 import { env } from "../../config/env";
 import { decrypt } from "../crypto";
 import { logger, sleep } from "../logger";
-import type { StoreDocument } from "../../models/Store";
-import { userAccessToken } from "./auth";
+import { Store, type StoreDocument } from "../../models/Store";
+import { ConnectionRejected, userAccessToken } from "./auth";
 import { TradingClient } from "./trading";
 
 export class EbayApiError extends Error {
@@ -59,12 +59,14 @@ abstract class BaseClient {
     const url = `${env.ebay.apiBase}${path}${qs(opts.query)}`;
     const attempts = opts.attempts ?? 3;
     for (let i = 1; ; i++) {
+      // outside the network retry: a refused account token is not a network blip - fail at once
+      const authorization = this.authHeader(await this.token());
       let res: Response;
       try {
         res = await fetch(url, {
           method,
           headers: {
-            Authorization: this.authHeader(await this.token()),
+            Authorization: authorization,
             "Content-Type": "application/json",
             Accept: "application/json",
             ...this.extraHeaders(),
@@ -157,10 +159,41 @@ export interface StoreClients {
   postOrder: PostOrderClient;
 }
 
-/** All API clients for one connected account (token refreshed with the scopes it granted). */
+/**
+ * The account's access-token getter (refreshed with the scopes it granted). When eBay refuses the saved
+ * connection, the store is marked so the app shows "Reconnect eBay". The mark is tied to the refresh token that
+ * failed: a job still holding the old token after a reconnect can't flag the new connection.
+ */
+export function storeToken(store: StoreDocument): () => Promise<string> {
+  const enc = store.auth.refreshTokenEnc;
+  const refresh = decrypt(enc);
+  let marked = !!store.auth.rejectedAt;
+  return async () => {
+    try {
+      const token = await userAccessToken(String(store._id), refresh, store.auth.scopes);
+      if (marked) {
+        marked = false;
+        await Store.updateOne({ _id: store._id, "auth.refreshTokenEnc": enc }, { $unset: { "auth.rejectedAt": "", "auth.rejectedError": "" } }).catch(
+          (err) => logger.warn("could not clear the store's rejected-connection mark", err),
+        );
+      }
+      return token;
+    } catch (e) {
+      if (e instanceof ConnectionRejected && !marked) {
+        marked = true;
+        await Store.updateOne(
+          { _id: store._id, "auth.refreshTokenEnc": enc, "auth.rejectedAt": null },
+          { $set: { "auth.rejectedAt": new Date(), "auth.rejectedError": e.message.slice(0, 500) } },
+        ).catch((err) => logger.warn("could not mark the store's eBay connection as rejected", err));
+      }
+      throw e;
+    }
+  };
+}
+
+/** All API clients for one connected account. */
 export function clientsFor(store: StoreDocument): StoreClients {
-  const refresh = decrypt(store.auth.refreshTokenEnc);
-  const token = () => userAccessToken(String(store._id), refresh, store.auth.scopes);
+  const token = storeToken(store);
   return {
     trading: new TradingClient(token, store.siteId),
     sell: new SellClient(token, store.marketplaceId || "EBAY_US"),

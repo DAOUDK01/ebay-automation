@@ -106,6 +106,8 @@ export interface Store {
   stats?: StoreStats;
   /** features this account can't use until it is reconnected (new eBay permissions) */
   missingFeatures?: string[];
+  /** eBay refused the saved connection (when first seen): nothing reaches eBay until it is reconnected */
+  connectionRejectedAt?: string | null;
   counts?: Counts;
 }
 

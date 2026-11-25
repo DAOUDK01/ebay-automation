@@ -173,6 +173,9 @@ const storeSchema = new Schema(
       refreshTokenEnc: { type: String, required: true },
       refreshTokenExpiresAt: Date,
       scopes: [String],
+      /** eBay refused this connection (first time seen); cleared by reconnecting */
+      rejectedAt: Date,
+      rejectedError: String,
     },
     settings: { type: Schema.Types.Mixed, default: () => structuredClone(DEFAULT_SETTINGS) },
     runner: {
@@ -196,7 +199,7 @@ export type StoreDocument = HydratedDocument<{
   name: string;
   marketplaceId: string;
   siteId: number;
-  auth: { refreshTokenEnc: string; refreshTokenExpiresAt?: Date; scopes: string[] };
+  auth: { refreshTokenEnc: string; refreshTokenExpiresAt?: Date; scopes: string[]; rejectedAt?: Date | null; rejectedError?: string };
   settings: StoreSettings;
   runner: { enabled: boolean; nextRunAt?: Date; lastBatchAt?: Date; lastError: string };
   lastSyncAt?: Date;

@@ -63,6 +63,7 @@ async function connectStore(userId: string, code: string) {
         "auth.refreshTokenExpiresAt": tokens.refreshExpiresAt,
         "auth.scopes": USER_SCOPES,
       },
+      $unset: { "auth.rejectedAt": "", "auth.rejectedError": "" },
       $setOnInsert: {
         name: ebayUserId,
         settings: { ...structuredClone(DEFAULT_SETTINGS), excludeSeller: ebayUserId },
@@ -71,6 +72,8 @@ async function connectStore(userId: string, code: string) {
     },
     { upsert: true, new: true },
   );
+  // the optimizer's last error was the refused connection: it no longer applies
+  await Store.updateOne({ _id: store!._id, "runner.lastError": /rejected this account's connection/ }, { $set: { "runner.lastError": "" } });
   seedUserToken(String(store!._id), tokens.accessToken, tokens.accessExpiresAt);
   logger.info(`eBay account ${ebayUserId} connected for user ${userId}`);
   // instant messages: subscribe in the background (never blocks or fails the connection)

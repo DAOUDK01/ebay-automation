@@ -58,7 +58,11 @@ export default function StoreLayout({ children }: { children: ReactNode }) {
         </div>
       ) : (
         <StoreCtx.Provider value={{ data, mutate }}>
-          <ReconnectBanner features={data.store.missingFeatures ?? []} />
+          <ReconnectBanner
+            features={data.store.missingFeatures ?? []}
+            rejectedAt={data.store.connectionRejectedAt}
+            ebayUserId={data.store.ebayUserId}
+          />
           {page && isSectionRoot && (
             <div className="mb-6 flex items-start gap-3">
               {PageIcon && (

@@ -78,6 +78,16 @@ export async function exchangeCode(code: string) {
   };
 }
 
+/** eBay refused the account's saved connection (revoked, expired, or missing permissions): only reconnecting fixes it. */
+export class ConnectionRejected extends Error {}
+
+/**
+ * invalid_grant = the refresh token was revoked or expired (eBay password changed, access removed in eBay) or
+ * belongs to other app keys; invalid_scope = it lacks permissions we ask for. Other errors (wrong app keys:
+ * invalid_client) are not fixed by reconnecting, so they keep eBay's own message.
+ */
+const REFUSED = /OAuth error 40[01]:[\s\S]*"error"\s*:\s*"(invalid_grant|invalid_scope)"/;
+
 // in-memory access-token caches
 const userTokenCache = new Map<string, { token: string; exp: number }>();
 let appTokenCache: { token: string; exp: number } | null = null;
@@ -94,9 +104,10 @@ export async function userAccessToken(cacheKey: string, refreshToken: string, gr
   try {
     t = await tokenRequest({ grant_type: "refresh_token", refresh_token: refreshToken, scope: scopes.join(" ") });
   } catch (e: any) {
-    // 400/401 from the token endpoint = the saved connection was revoked, expired or is invalid
-    if (/OAuth error 40[01]/.test(String(e?.message))) {
-      throw new Error(`eBay rejected this account's connection - reconnect it (Reconnect eBay on the store page). ${String(e.message).slice(0, 200)}`);
+    if (REFUSED.test(String(e?.message))) {
+      throw new ConnectionRejected(
+        `eBay rejected this account's connection - reconnect it (Reconnect eBay on the store page). ${String(e.message).slice(0, 200)}`,
+      );
     }
     throw e;
   }

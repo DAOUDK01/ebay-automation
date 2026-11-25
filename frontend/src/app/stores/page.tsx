@@ -176,8 +176,12 @@ function StoresInner() {
                   );
                 })}
               </div>
-              {!!s.missingFeatures?.length && (
-                <div className="mt-2 text-xs text-amber-700">Reconnect needed for {s.missingFeatures.join(", ")}</div>
+              {s.connectionRejectedAt ? (
+                <div className="mt-2 text-xs font-medium text-rose-700">eBay stopped accepting this connection - open the store to reconnect</div>
+              ) : (
+                !!s.missingFeatures?.length && (
+                  <div className="mt-2 text-xs text-amber-700">Reconnect needed for {s.missingFeatures.join(", ")}</div>
+                )
               )}
               <div className="mt-4 flex justify-between text-xs text-slate-500">
                 <span>Mode: {s.settings.mode}</span>

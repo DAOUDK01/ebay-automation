@@ -1,9 +1,8 @@
 /** The core loop: sync -> pull batch -> improve each listing -> push -> next batch. */
 import { Types } from "mongoose";
-import { decrypt } from "../lib/crypto";
 import { suggestImprovements, type ClaudeSuggestion } from "../lib/claude";
-import { userAccessToken } from "../lib/ebay/auth";
 import { RestClient } from "../lib/ebay/rest";
+import { storeToken } from "../lib/ebay/sell";
 import { CallStopped, TradingClient } from "../lib/ebay/trading";
 import type { EbayItem, FitmentRow, ListingChanges, ShippingAnalysis, ShippingPolicy } from "../lib/ebay/types";
 import { groupFitment, hasContent, isAplus, renderAplus } from "../lib/description";
@@ -32,9 +31,8 @@ export interface PipelineDeps {
 }
 
 export function defaultDeps(store: StoreDocument): PipelineDeps {
-  const refresh = decrypt(store.auth.refreshTokenEnc);
   return {
-    trading: new TradingClient(() => userAccessToken(String(store._id), refresh, store.auth.scopes), store.siteId),
+    trading: new TradingClient(storeToken(store), store.siteId),
     rest: new RestClient(store.marketplaceId),
     suggest: suggestImprovements,
     sleep,

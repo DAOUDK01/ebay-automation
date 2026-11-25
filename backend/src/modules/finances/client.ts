@@ -44,11 +44,13 @@ export class FinancesClient implements FinancesApi {
   async get<T = any>(path: string, query?: Query): Promise<T> {
     const url = `${this.base}${path}${qs(query)}`;
     for (let i = 1; ; i++) {
+      // outside the network retry: a refused account token is not a network blip - fail at once
+      const authorization = `Bearer ${await this.token()}`;
       let res: Response;
       try {
         res = await fetch(url, {
           headers: {
-            Authorization: `Bearer ${await this.token()}`,
+            Authorization: authorization,
             Accept: "application/json",
             "X-EBAY-C-MARKETPLACE-ID": this.marketplaceId,
           },

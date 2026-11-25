@@ -53,6 +53,8 @@ function publicStore(store: StoreDocument) {
     tokenExpiresAt: store.auth?.refreshTokenExpiresAt,
     /** features this account can't use until it is reconnected (new eBay permissions) */
     missingFeatures: [...new Set(missingScopes(store.auth?.scopes).map((s) => SCOPE_FEATURES[s]).filter(Boolean))],
+    /** eBay refused the saved connection: nothing reaches eBay until the account is reconnected */
+    connectionRejectedAt: store.auth?.rejectedAt ?? null,
     createdAt: (store as any).createdAt,
   };
 }
