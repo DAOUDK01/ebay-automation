@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { FileText, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
@@ -115,7 +116,7 @@ function ManageTemplates({
   }
 
   async function remove(t: ReplyTemplate) {
-    if (!confirm(`Delete the template "${t.name}"?`)) return;
+    if (!(await confirmDialog(`Delete the template "${t.name}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     try {
       await api(`/stores/${storeId}/messages/templates/${t._id}`, { method: "DELETE" });
       onChanged();

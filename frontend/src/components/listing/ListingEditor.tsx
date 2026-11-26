@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { Code2, Eye, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, money } from "@/lib/api";
@@ -186,7 +187,7 @@ export function ListingEditor({
 
   async function save() {
     if (title.trim().length > 80) return toast.error("Title is longer than 80 characters");
-    if (!confirm(`Save ${changedLabels.join(", ")} to eBay now?`)) return;
+    if (!(await confirmDialog(`Save ${changedLabels.join(", ")} to eBay now?`, { confirmLabel: "Save to eBay" }))) return;
     const body: Record<string, unknown> = {};
     if (dirty.title) body.title = title;
     if (dirty.price) body.price = Number(price);
@@ -327,7 +328,7 @@ export function ListingEditor({
               Paste list
             </Button>
             {compat.length > 0 && (
-              <Button size="sm" variant="ghost" onClick={() => confirm("Remove all vehicles from this listing's compatibility?") && setCompat([])}>
+              <Button size="sm" variant="ghost" onClick={async () => (await confirmDialog("Remove all vehicles from this listing's compatibility?", { confirmLabel: "Remove all" })) && setCompat([])}>
                 Remove all
               </Button>
             )}

@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { useEffect, useState } from "react";
 import { api, money } from "@/lib/api";
 import type { FitmentRow, Proposal } from "@/lib/types";
@@ -110,7 +111,7 @@ export function ProposalCard({ storeId, p, onChange }: { storeId: string; p: Pro
   }
 
   async function revert() {
-    if (!confirm("Restore the previous title / price / item specifics on eBay?")) return;
+    if (!(await confirmDialog("Restore the previous title / price / item specifics on eBay?", { confirmLabel: "Restore on eBay" }))) return;
     setBusy("revert");
     try {
       await api(`/stores/${storeId}/proposals/${p._id}/revert`, { method: "POST" });

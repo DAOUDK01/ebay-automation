@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { useState } from "react";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button } from "@/components/ui";
@@ -36,7 +37,11 @@ export function BulkTrackingDialog({ storeId, onClose, onDone }: { storeId: stri
   }
 
   async function upload() {
-    if (!confirm(`Upload ${ready} tracking number${ready === 1 ? "" : "s"} to eBay? Each order is marked shipped and the buyer is emailed.`)) return;
+    const ok = await confirmDialog(
+      `Upload ${ready} tracking number${ready === 1 ? "" : "s"} to eBay?\n\nEach order is marked shipped and the buyer is emailed.`,
+      { confirmLabel: "Upload" },
+    );
+    if (!ok) return;
     setBusy(true);
     try {
       const r = await api<{ rows: BulkTrackingRow[]; errors: string[]; uploaded: number }>(`/stores/${storeId}/orders/bulk-tracking`, { body: { csv } });

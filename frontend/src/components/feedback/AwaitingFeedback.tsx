@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { useState } from "react";
 import useSWR from "swr";
 import { toast } from "@/components/toast";
@@ -30,7 +31,10 @@ export function AwaitingFeedback({ storeId, defaultText, onChanged }: { storeId:
   async function leave() {
     if (!leaving) return;
     const who = leaving.length === 1 ? leaving[0].buyer : `${leaving.length} buyers`;
-    if (!confirm(`Leave positive feedback for ${who} on eBay?\n\n"${text.trim()}"\n\nFeedback can't be changed once it's left.`)) return;
+    const ok = await confirmDialog(`Leave positive feedback for ${who} on eBay?\n\n"${text.trim()}"\n\nFeedback can't be changed once it's left.`, {
+      confirmLabel: "Leave feedback",
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       const r = await api<{ results: LeaveResult[]; ok: number; failed: number }>(`/stores/${storeId}/feedback/leave`, {

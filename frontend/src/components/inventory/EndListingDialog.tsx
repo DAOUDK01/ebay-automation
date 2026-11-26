@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { useState } from "react";
 import { Modal } from "@/components/feedback/Modal";
 import { toast } from "@/components/toast";
@@ -11,7 +12,11 @@ export function EndListingDialog({ storeId, item, onClose, onDone }: { storeId: 
   const [reason, setReason] = useState<EndReason>("NotAvailable");
   const [busy, setBusy] = useState(false);
   async function end() {
-    if (!confirm(`End "${item.title}" on eBay now?\n\nBuyers won't be able to purchase it. You can relist it later from Ended / unsold.`)) return;
+    const ok = await confirmDialog(`End "${item.title}" on eBay now?\n\nBuyers won't be able to purchase it. You can relist it later from Ended / unsold.`, {
+      danger: true,
+      confirmLabel: "End listing",
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await api(`/stores/${storeId}/inventory/${item.itemId}/end`, { body: { reason } });

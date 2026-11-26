@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { useParams } from "next/navigation";
 import { useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
@@ -54,7 +55,7 @@ export default function InventoryPageView() {
       return `• ${it.title.slice(0, 50)}: ${parts.join(", ")}`;
     });
     const shown = lines.slice(0, 12).join("\n") + (lines.length > 12 ? `\n…and ${lines.length - 12} more` : "");
-    if (!confirm(`Update ${changes.length} listing(s) on eBay now?\n\n${shown}`)) return;
+    if (!(await confirmDialog(`Update ${changes.length} listing(s) on eBay now?\n\n${shown}`, { confirmLabel: "Update on eBay" }))) return;
     setSaving(true);
     try {
       const r = await api<{ results: ReviseResult[]; ok: number; failed: number }>(`/stores/${id}/inventory/revise`, { body: { changes } });
@@ -72,7 +73,8 @@ export default function InventoryPageView() {
   }
 
   async function relist(it: InventoryItem) {
-    if (!confirm(`Relist "${it.title}" on eBay?\n\nA new listing is created with the same details and eBay's insertion fees apply.`)) return;
+    if (!(await confirmDialog(`Relist "${it.title}" on eBay?\n\nA new listing is created with the same details and eBay's insertion fees apply.`, { confirmLabel: "Relist" })))
+      return;
     setRelisting(it.itemId);
     try {
       const r = await api<{ newItemId: string }>(`/stores/${id}/inventory/${it.itemId}/relist`, { body: {} });

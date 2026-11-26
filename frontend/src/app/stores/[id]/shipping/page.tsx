@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { ArrowRight, Printer, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -121,7 +122,11 @@ function PolicyFixes({ storeId }: { storeId: string }) {
   async function applySelected() {
     const rows = items.filter((f) => selected.includes(f.itemId));
     if (!rows.length) return;
-    if (!confirm(`Change the shipping policy on ${rows.length} listing${rows.length === 1 ? "" : "s"} on eBay now? Each change is saved in Change history and can be reverted.`)) return;
+    const go = await confirmDialog(
+      `Change the shipping policy on ${rows.length} listing${rows.length === 1 ? "" : "s"} on eBay now?\n\nEach change is saved in Change history and can be reverted.`,
+      { confirmLabel: "Change on eBay" },
+    );
+    if (!go) return;
     setRunning(true);
     let ok = 0;
     for (const f of rows) {

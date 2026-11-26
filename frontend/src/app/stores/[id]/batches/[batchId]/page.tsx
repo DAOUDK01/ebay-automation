@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -100,7 +101,7 @@ export default function BatchReviewPage() {
   }
 
   async function push() {
-    if (!confirm(`Push ${approved} approved change(s) to eBay now?`)) return;
+    if (!(await confirmDialog(`Push ${approved} approved change(s) to eBay now?`, { confirmLabel: "Push to eBay" }))) return;
     setBusy("push");
     try {
       await api(`/stores/${id}/batches/${batchId}/push`, { method: "POST" });

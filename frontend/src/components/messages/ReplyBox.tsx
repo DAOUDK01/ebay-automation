@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { Send, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/returns/Modal";
@@ -40,7 +41,7 @@ export function ReplyBox({ storeId, thread, onSent }: { storeId: string; thread:
   }, [draftKey, text]);
 
   async function draft() {
-    if (text.trim() && !confirm("Replace what you've written with Claude's draft?")) return;
+    if (text.trim() && !(await confirmDialog("Replace what you've written with Claude's draft?", { confirmLabel: "Replace" }))) return;
     setDrafting(true);
     setError("");
     try {

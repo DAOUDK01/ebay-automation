@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import useSWR from "swr";
@@ -139,11 +140,12 @@ export default function SettingsPage() {
   }
 
   async function resetData() {
-    const typed = prompt(
-      `This permanently deletes ALL synced listings, batches, suggestions and change history for ${store.name} from this app ` +
-        `(eBay itself is not touched, but past changes can no longer be reverted from here).\n\nType CLEAR to confirm.`,
+    const ok = await confirmDialog(
+      `Clear all data for ${store.name}?\n\nThis permanently deletes ALL synced listings, batches, suggestions and change history ` +
+        `from this app (eBay itself is not touched, but past changes can no longer be reverted from here).\n\nType CLEAR to confirm.`,
+      { danger: true, requireText: "CLEAR", confirmLabel: "Clear data" },
     );
-    if (typed?.trim().toUpperCase() !== "CLEAR") return;
+    if (!ok) return;
     setResetting(true);
     try {
       const r = await api<{ deleted: Record<string, number> }>(`/stores/${store.id}/reset`, { body: {} });
@@ -158,7 +160,11 @@ export default function SettingsPage() {
   }
 
   async function disconnect() {
-    if (!confirm(`Disconnect ${store.name}? This deletes its listings, batches and history from this app (nothing on eBay changes).`)) return;
+    const ok = await confirmDialog(`Disconnect ${store.name}?\n\nThis deletes its listings, batches and history from this app (nothing on eBay changes).`, {
+      danger: true,
+      confirmLabel: "Disconnect",
+    });
+    if (!ok) return;
     try {
       await api(`/stores/${store.id}`, { method: "DELETE" });
       toast.success("Store disconnected");

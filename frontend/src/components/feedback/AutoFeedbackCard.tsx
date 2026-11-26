@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { useEffect, useState } from "react";
 import { toast } from "@/components/toast";
 import { Button, Card, Toggle } from "@/components/ui";
@@ -25,8 +26,9 @@ export function AutoFeedbackCard({ storeId, settings, onSaved }: { storeId: stri
     }
   }
 
-  function toggle(on: boolean) {
-    if (on && !confirm(`Turn on automatic feedback?\n\nEvery background sync will leave positive feedback for each paid buyer still waiting for it, using:\n"${text.trim()}"`)) return;
+  async function toggle(on: boolean) {
+    const ask = `Turn on automatic feedback?\n\nEvery background sync will leave positive feedback for each paid buyer still waiting for it, using:\n"${text.trim()}"`;
+    if (on && !(await confirmDialog(ask, { confirmLabel: "Turn on" }))) return;
     save({ autoPositive: on }, on ? "Automatic feedback is on" : "Automatic feedback is off");
   }
 

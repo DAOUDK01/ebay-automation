@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { useState } from "react";
 import { toast } from "@/components/toast";
 import { Alert, Button, cx } from "@/components/ui";
@@ -31,7 +32,11 @@ export function RefundDialog({
   async function submit() {
     if (!valid) return;
     const label = REFUND_REASONS.find((r) => r.value === reason)?.label ?? reason;
-    if (!confirm(`Refund ${money(value, cur)} to ${order.buyer.username || "the buyer"} for order ${order.orderId}?\nReason: ${label}\n\nThis sends the money back through eBay and can't be undone.`)) return;
+    const ok = await confirmDialog(
+      `Refund ${money(value, cur)} to ${order.buyer.username || "the buyer"} for order ${order.orderId}?\nReason: ${label}\n\nThis sends the money back through eBay and can't be undone.`,
+      { danger: true, confirmLabel: "Refund" },
+    );
+    if (!ok) return;
     setBusy(true);
     try {
       const r = await api<{ order: Order; refundStatus: string }>(`/stores/${storeId}/orders/${encodeURIComponent(order.orderId)}/refund`, {

@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { useState } from "react";
 import { toast } from "@/components/toast";
 import { Badge, Button } from "@/components/ui";
@@ -11,7 +12,11 @@ export function ReplyDialog({ storeId, fb, onClose, onDone }: { storeId: string;
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   async function send() {
-    if (!confirm(`Post this reply publicly on eBay under ${fb.user || "the buyer"}'s feedback?\n\n"${text.trim()}"\n\nReplies can't be edited or removed.`)) return;
+    const ok = await confirmDialog(
+      `Post this reply publicly on eBay under ${fb.user || "the buyer"}'s feedback?\n\n"${text.trim()}"\n\nReplies can't be edited or removed.`,
+      { confirmLabel: "Post reply" },
+    );
+    if (!ok) return;
     setBusy(true);
     try {
       await api(`/stores/${storeId}/feedback/${fb._id}/reply`, { body: { text: text.trim() } });

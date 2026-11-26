@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm";
 import { useState } from "react";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui";
@@ -18,7 +19,11 @@ export async function uploadTracking(storeId: string, order: Pick<Order, "orderI
     toast.error("Enter a carrier and a tracking number");
     return null;
   }
-  if (!confirm(`Upload ${carrier} tracking ${trackingNumber.trim()} to eBay for order ${order.orderId}? eBay marks the order shipped and emails ${order.buyer.username || "the buyer"}.`)) return null;
+  const ok = await confirmDialog(
+    `Upload ${carrier} tracking ${trackingNumber.trim()} to eBay for order ${order.orderId}?\n\neBay marks the order shipped and emails ${order.buyer.username || "the buyer"}.`,
+    { confirmLabel: "Upload" },
+  );
+  if (!ok) return null;
   try {
     const r = await api<{ order: Order }>(`/stores/${storeId}/orders/${encodeURIComponent(order.orderId)}/tracking`, {
       body: { carrier, trackingNumber, ...(shippedDate && shippedDate !== today() ? { shippedDate: new Date(`${shippedDate}T12:00:00`).toISOString() } : {}) },

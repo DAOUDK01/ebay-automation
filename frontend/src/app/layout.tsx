@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ConfirmHost } from "@/components/confirm";
 import { Toaster } from "@/components/toast";
 import "./globals.css";
 
@@ -13,6 +14,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         {children}
         <Toaster />
+        <ConfirmHost />
       </body>
     </html>
   );
