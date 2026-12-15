@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { confirmDialog } from "@/components/confirm";
 import { toast } from "@/components/toast";
-import { Alert, Badge, Button, Card, Spinner, Toggle } from "@/components/ui";
+import { Alert, Button, Card, Spinner, Toggle } from "@/components/ui";
 import { api, fetcher, timeAgo } from "@/lib/api";
-import type { WatiSettings } from "@/lib/leads";
+import type { LeadSettings } from "@/lib/leads";
 
 function copy(text: string) {
   navigator.clipboard.writeText(text).then(
@@ -16,10 +16,9 @@ function copy(text: string) {
 }
 
 export default function LeadSettingsPage() {
-  const { data, error, mutate } = useSWR<{ settings: WatiSettings }>("/leads/settings", fetcher);
+  const { data, error, mutate } = useSWR<{ settings: LeadSettings }>("/leads/settings", fetcher);
   const s = data?.settings;
-  const [endpoint, setEndpoint] = useState("");
-  const [token, setToken] = useState("");
+  const [account, setAccount] = useState("");
   const [team, setTeam] = useState<string[]>([]);
   const [person, setPerson] = useState("");
   const [redTo, setRedTo] = useState("");
@@ -28,7 +27,7 @@ export default function LeadSettingsPage() {
 
   useEffect(() => {
     if (!s) return;
-    setEndpoint(s.endpoint);
+    setAccount(s.watiAccount);
     setTeam(s.team);
     setRedTo(s.unavailableAssignee);
     setUseClaude(s.useClaude);
@@ -37,13 +36,11 @@ export default function LeadSettingsPage() {
   if (error) return <Alert>{error.message}</Alert>;
   if (!s) return <Spinner />;
 
-  async function save(body: Partial<{ endpoint: string; token: string; team: string[]; unavailableAssignee: string; useClaude: boolean }>, ok = "Saved") {
+  async function save(body: Partial<{ watiAccount: string; team: string[]; unavailableAssignee: string; useClaude: boolean }>) {
     setBusy(true);
     try {
-      const r = await api<{ settings: WatiSettings }>("/leads/settings", { method: "PUT", body });
-      mutate(r, { revalidate: false });
-      toast.success(ok);
-      setToken("");
+      mutate(await api<{ settings: LeadSettings }>("/leads/settings", { method: "PUT", body }), { revalidate: false });
+      toast.success("Saved");
     } catch (e: any) {
       toast.error(e.message);
     } finally {
@@ -53,7 +50,7 @@ export default function LeadSettingsPage() {
   async function newWebhook() {
     if (!(await confirmDialog("Make a new webhook address?\n\nThe current one stops working: paste the new one into WATI.", { confirmLabel: "New address" }))) return;
     try {
-      mutate(await api<{ settings: WatiSettings }>("/leads/settings/new-webhook", { body: {} }), { revalidate: false });
+      mutate(await api<{ settings: LeadSettings }>("/leads/settings/new-webhook", { body: {} }), { revalidate: false });
       toast.success("New webhook address - update it in WATI");
     } catch (e: any) {
       toast.error(e.message);
@@ -64,14 +61,14 @@ export default function LeadSettingsPage() {
     if (p && !team.includes(p)) setTeam([...team, p]);
     setPerson("");
   };
-  const teamDirty = JSON.stringify(team) !== JSON.stringify(s.team) || redTo !== s.unavailableAssignee || useClaude !== s.useClaude;
+  const dirty = JSON.stringify(team) !== JSON.stringify(s.team) || redTo !== s.unavailableAssignee || useClaude !== s.useClaude;
 
   return (
     <div className="space-y-6">
-      <Card title="1. Receive WhatsApp messages from WATI">
+      <Card title="WhatsApp messages from WATI">
         <p className="mb-3 text-sm text-slate-600">
-          In WATI, add a webhook for the <b>Message Received</b> event with this address. Every customer message then shows up in the inbox within
-          seconds. Keep the address private: anyone who has it can post messages into your inbox.
+          In WATI (Webhooks), this address receives the <b>Message Received</b> event. Each customer message is read by the AI and checked against
+          our stock. Nothing is sent back to the customer or to other tools. Keep the address private.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <code className="min-w-0 flex-1 break-all rounded-md bg-slate-100 px-3 py-2 text-xs text-slate-800">{s.webhookUrl}</code>
@@ -82,64 +79,28 @@ export default function LeadSettingsPage() {
             <RefreshCw className="h-3.5 w-3.5" /> New address
           </Button>
         </div>
-        <p className="mt-3 text-xs text-slate-500">
-          {s.lastWebhookAt ? `Last message received ${timeAgo(s.lastWebhookAt)}.` : "No message received yet: send a test WhatsApp message to your WATI number after adding the webhook."}
-        </p>
+        <p className="mt-3 text-xs text-slate-500">{s.lastWebhookAt ? `Last message received ${timeAgo(s.lastWebhookAt)}.` : "No message received yet."}</p>
         {s.lastError && (
           <div className="mt-3">
             <Alert>The last message couldn&apos;t be processed: {s.lastError}</Alert>
           </div>
         )}
-      </Card>
-
-      <Card title="2. Reply from this app (optional)" actions={s.connected ? <Badge color="green">connected</Badge> : <Badge>not connected</Badge>}>
-        <p className="mb-4 text-sm text-slate-600">
-          To send replies from a lead, add WATI&apos;s <b>API Endpoint</b> and <b>Access Token</b> (in WATI under API Docs / Developers). The token is stored
-          encrypted and never shown again.
-        </p>
-        <div className="grid gap-4 md:grid-cols-2">
-          <div>
-            <label className="label">API Endpoint</label>
-            <input className="input" placeholder="https://live-mt-server.wati.io/123456" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
-          </div>
-          <div>
-            <label className="label">Access token</label>
-            <input
-              className="input"
-              type="password"
-              autoComplete="off"
-              placeholder={s.hasToken ? "Saved - type a new one to replace it" : "Paste the token"}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-            />
-          </div>
-        </div>
-        <div className="mt-4 flex gap-2">
-          <Button loading={busy} disabled={busy || (endpoint.trim() === s.endpoint && !token.trim())} onClick={() => save({ endpoint: endpoint.trim(), ...(token.trim() ? { token: token.trim() } : {}) })}>
-            Save
-          </Button>
-          {s.hasToken && (
-            <Button
-              variant="ghost"
-              onClick={async () => {
-                try {
-                  mutate(await api<{ settings: WatiSettings }>("/leads/settings/token", { method: "DELETE" }), { revalidate: false });
-                  toast.success("Token removed");
-                } catch (e: any) {
-                  toast.error(e.message);
-                }
-              }}
-            >
-              Remove token
+        <div className="mt-4 max-w-sm">
+          <label className="label">WATI account number (for &quot;Open chat in WATI&quot; links)</label>
+          <div className="flex gap-2">
+            <input className="input" inputMode="numeric" placeholder="e.g. 10253005" value={account} onChange={(e) => setAccount(e.target.value.replace(/\D/g, ""))} />
+            <Button variant="secondary" loading={busy} disabled={busy || account === s.watiAccount} onClick={() => save({ watiAccount: account })}>
+              Save
             </Button>
-          )}
+          </div>
+          <p className="mt-0.5 text-xs text-slate-400">The number in your WATI address: live.wati.io/<b>10253005</b>/…</p>
         </div>
       </Card>
 
       <Card
-        title="3. Team and procurement"
+        title="Team and AI"
         actions={
-          teamDirty && (
+          dirty && (
             <Button size="sm" loading={busy} onClick={() => save({ team, unavailableAssignee: redTo, useClaude })}>
               Save
             </Button>
@@ -175,7 +136,7 @@ export default function LeadSettingsPage() {
           </div>
           <div className="space-y-4">
             <div>
-              <label className="label">Red leads (nobody has the part) go to</label>
+              <label className="label">&quot;Not in stock&quot; leads go to (procurement)</label>
               <select className="input" value={redTo} onChange={(e) => setRedTo(e.target.value)}>
                 <option value="">Nobody - assign by hand</option>
                 {team.map((p) => (
@@ -187,7 +148,7 @@ export default function LeadSettingsPage() {
             <Toggle
               checked={useClaude}
               onChange={setUseClaude}
-              label="Let Claude read messages without a clear part number (a fraction of a cent each, from the Master Inventory budget)"
+              label="AI reads the messages (car, parts, part numbers) and judges the stock matches. About a cent per conversation, from the Master Inventory budget. Off = part numbers only."
             />
           </div>
         </div>

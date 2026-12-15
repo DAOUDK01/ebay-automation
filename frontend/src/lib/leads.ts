@@ -1,4 +1,4 @@
-/** WhatsApp lead inbox (WATI): types shared by the Leads pages. */
+/** WhatsApp leads (from WATI): types shared by the Leads pages. */
 
 export const LEAD_STATUSES = [
   { key: "new", label: "New" },
@@ -9,27 +9,35 @@ export const LEAD_STATUSES = [
 ] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number]["key"];
 
-export type Availability = "in_stock" | "vendor" | "not_found" | "unknown";
+export type Availability = "in_stock" | "vendor" | "possible" | "not_found" | "unknown";
 
-/** green / yellow / red / grey, with the words shown next to the colour */
-export const AVAIL: Record<Availability, { label: string; color: "green" | "yellow" | "red" | "gray"; dot: string; row: string }> = {
-  in_stock: { label: "In stock", color: "green", dot: "bg-emerald-500", row: "border-l-emerald-500" },
-  vendor: { label: "Vendor has it", color: "yellow", dot: "bg-amber-400", row: "border-l-amber-400" },
-  not_found: { label: "Not available", color: "red", dot: "bg-rose-500", row: "border-l-rose-500" },
-  unknown: { label: "No part number", color: "gray", dot: "bg-slate-300", row: "border-l-slate-200" },
+/** green / yellow / blue / red / grey, with the words shown next to the colour */
+export const AVAIL: Record<Availability, { label: string; tile: string; color: "green" | "yellow" | "blue" | "red" | "gray"; dot: string; row: string }> = {
+  in_stock: { label: "In stock", tile: "We have it", color: "green", dot: "bg-emerald-500", row: "border-l-emerald-500" },
+  vendor: { label: "Vendor has it", tile: "Vendor has it", color: "yellow", dot: "bg-amber-400", row: "border-l-amber-400" },
+  possible: { label: "Possible match", tile: "Possible match", color: "blue", dot: "bg-sky-500", row: "border-l-sky-500" },
+  not_found: { label: "Not in stock", tile: "Not in stock", color: "red", dot: "bg-rose-500", row: "border-l-rose-500" },
+  unknown: { label: "Needs details", tile: "Needs details", color: "gray", dot: "bg-slate-300", row: "border-l-slate-200" },
 };
 
-export interface PartCheck {
-  partNumber: string;
-  ebayQuantity: number;
-  ebayListings: number;
-  vendorQuantity: number;
-  vendorInStock: number;
-  vendors: number;
-  listing: null | { title: string; price: number; currency: string; quantity: number | null; url: string; storeName: string; condition: string };
-  vendor: null | { vendorName: string; quantity: number | null; inStock: boolean | null; cost: number | null; price: number | null; leadTimeDays: number | null; condition: string };
-  fits: "" | "yes" | "likely" | "no" | "unknown";
-  fitsReason: string;
+export interface Match {
+  id: string;
+  source: "ebay" | "vendor";
+  title: string;
+  quantity: number | null;
+  inStock: boolean;
+  price: number | null;
+  currency: string;
+  condition: string;
+  url: string;
+  where: string;
+  cost: number | null;
+  leadTimeDays: number | null;
+  partNumbers: string[];
+  fitment: string;
+  yearOk: boolean | null;
+  confidence: "high" | "medium" | "low";
+  reason: string;
 }
 
 export interface Lead {
@@ -39,35 +47,33 @@ export interface Lead {
   source: string;
   status: LeadStatus;
   availability: Availability;
-  partNumbers: string[];
+  car: { make: string; model: string; year: string; vin: string };
   vehicle: string;
   partDescription: string;
-  checks: PartCheck[];
+  partNumbers: string[];
+  ai: { summary: string; matches: Match[]; checkedAt: string | null; error: string };
+  /** waiting for the customer to finish typing, then the AI checks it */
+  analyzing: boolean;
   assignee: string;
   notes: string;
   lastMessage: string;
   lastMessageAt: string;
-  lastInboundAt: string | null;
   unread: number;
-  checkedAt: string | null;
   extractError: string;
+  watiLink: string;
   createdAt: string;
 }
 
 export interface LeadMessage {
   id: string;
-  direction: "in" | "out";
   type: string;
   text: string;
   at: string;
-  by: string;
 }
 
-export interface WatiSettings {
-  connected: boolean;
-  endpoint: string;
-  hasToken: boolean;
+export interface LeadSettings {
   webhookUrl: string;
+  watiAccount: string;
   team: string[];
   unavailableAssignee: string;
   useClaude: boolean;

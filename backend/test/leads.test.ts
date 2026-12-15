@@ -1,4 +1,4 @@
-/** WhatsApp lead inbox: WATI webhook, part numbers from messages, stock check, assignment, replies. */
+/** WhatsApp leads: WATI webhook -> lead records, AI reads car/parts/numbers, inventory match, colours. */
 process.env.JWT_SECRET = "test-secret";
 process.env.ENCRYPTION_KEY = "test-key";
 process.env.ALLOW_REGISTRATION = "true";
@@ -7,13 +7,14 @@ process.env.MASTER_CLAUDE_BUDGET_USD = "1";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { AddressInfo } from "node:net";
-import mongoose, { Types } from "mongoose";
+import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../src/app";
 import { encrypt } from "../src/lib/crypto";
-import { findPartNumbers, findVehicle } from "../src/leads/extract";
-import { Lead, LeadMessage, WatiSettings } from "../src/leads/models";
-import { watiDeps } from "../src/leads/wati";
+import { EXTRACT_PROMPT, findPartNumbers, findVins } from "../src/leads/extract";
+import { MATCH_PROMPT } from "../src/leads/match";
+import { Lead, LeadMessage } from "../src/leads/models";
+import { analyzeDueLeads } from "../src/leads/process";
 import { ListingPart, Vendor, VendorItem } from "../src/master/models";
 import { researchDeps } from "../src/master/research";
 import { DEFAULT_SETTINGS, Store } from "../src/models/Store";
@@ -25,6 +26,7 @@ let cookie = "";
 let otherCookie = "";
 let userId = "";
 let hookUrl = "";
+const ids: Record<string, string> = {};
 
 const call = async (path: string, method = "GET", body?: unknown, as = cookie) => {
   const res = await fetch(base + path, {
@@ -39,17 +41,34 @@ const register = async (email: string) => {
   return { cookie: res.headers.get("set-cookie")!.split(";")[0], id: ((await res.json()) as any).user.id };
 };
 /** what WATI posts for a customer's message */
-const wati = (o: { id: string; waId: string; text: string; owner?: boolean; eventType?: string; name?: string; timestamp?: number }) => ({
-  id: o.id, created: new Date().toISOString(), whatsappMessageId: `wamid.${o.id}`, conversationId: "c1", ticketId: "t1",
-  text: o.text, type: "text", data: null, timestamp: String(o.timestamp ?? Math.floor(Date.now() / 1000)), owner: o.owner ?? false,
+const wati = (o: { id: string; waId: string; text: string; owner?: boolean; eventType?: string; name?: string }) => ({
+  id: o.id, created: new Date().toISOString(), whatsappMessageId: `wamid.${o.id}`, conversationId: `conv-${o.waId}`, ticketId: "t1",
+  text: o.text, type: "text", data: null, timestamp: String(Math.floor(Date.now() / 1000)), owner: o.owner ?? false,
   eventType: o.eventType ?? "message", statusString: "SENT", waId: o.waId, senderName: o.name ?? "Bob", channelPhoneNumber: "15550001111",
 });
-const post = async (url: string, body: unknown) => {
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return res.status;
+const post = async (body: unknown, url = hookUrl) => (await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).status;
+/** the webhook answers first and stores after: wait until the stored messages stop changing */
+const settle = async () => {
+  let last = -1;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 150));
+    const n = await LeadMessage.countDocuments();
+    if (n === last) return;
+    last = n;
+  }
 };
-/** the webhook answers first and works after: wait for the lead to show up */
-const settle = () => new Promise((r) => setTimeout(r, 250));
+/** the customer stopped typing: let the worker analyse now */
+const analyzeNow = async () => {
+  await settle();
+  await Lead.updateMany({ analyzeAfter: { $ne: null } }, { $set: { analyzeAfter: new Date(Date.now() - 1000) } });
+  await analyzeDueLeads();
+};
+
+/** fake Claude: extraction answers by message text; the match step returns what `matchAnswer` decides */
+type Extract = { make?: string; model?: string; year?: string; vin?: string; partDescription?: string; searchTerms?: string[]; partNumbers?: string[] };
+let extractAnswer: (text: string) => Extract = () => ({});
+let matchAnswer: (candidates: any[]) => { summary: string; matches: { id: string; confidence: string; reason: string }[] } = () => ({ summary: "", matches: [] });
+const calls = { extract: 0, match: 0, lastCandidates: [] as any[] };
 
 before(async () => {
   mongo = await MongoMemoryServer.create();
@@ -63,13 +82,34 @@ before(async () => {
   const store = await Store.create({
     userId, ebayUserId: "superior_parts", name: "Superior Parts", auth: { refreshTokenEnc: encrypt("rt"), scopes: [] }, settings: structuredClone(DEFAULT_SETTINGS),
   });
-  await ListingPart.create({
+  const civic = await ListingPart.create({
     userId, storeId: store._id, itemId: "111", title: "2016-2018 Honda Civic Front Left Headlight OEM 33100-TBA-A01", price: 189, quantity: 2, status: "active",
-    partNumbers: ["33100TBAA01"], url: "https://www.ebay.com/itm/111",
-    compat: [{ Year: "2017", Make: "Honda", Model: "Civic", Trim: "EX" }], compatCount: 1, detailsAt: new Date(),
+    partNumbers: ["33100TBAA01"], url: "https://www.ebay.com/itm/111", compat: [{ Year: "2017", Make: "Honda", Model: "Civic", Trim: "EX" }], compatCount: 1, detailsAt: new Date(),
   });
+  const gearbox = await ListingPart.create({
+    userId, storeId: store._id, itemId: "222", title: "Nissan Sunny Automatic Gearbox Transmission 1.5L", price: 650, quantity: 1, status: "active",
+    compat: [{ Year: "2014", Make: "Nissan", Model: "Sunny" }, { Year: "2015", Make: "Nissan", Model: "Sunny" }], compatCount: 2, detailsAt: new Date(),
+  });
+  await ListingPart.create({ userId, storeId: store._id, itemId: "333", title: "Nissan Sunny Front Right Headlight", price: 120, quantity: 3, status: "active", compat: [] });
   const v = await Vendor.create({ userId, name: "LKQ North", leadTimeDays: 3 });
-  await VendorItem.create({ userId, vendorId: v._id, key: "pn:9091902240|", partNumber: "90919-02240", partNumbers: ["9091902240"], title: "Coil", quantity: 6 });
+  const coil = await VendorItem.create({ userId, vendorId: v._id, key: "pn:9091902240|", partNumber: "90919-02240", partNumbers: ["9091902240"], title: "Ignition coil", quantity: 6 });
+  ids.civic = `L:${store._id}:${civic.itemId}`;
+  ids.gearbox = `L:${store._id}:${gearbox.itemId}`;
+  ids.coil = `V:${coil._id}`;
+
+  researchDeps.ask = (async (opts: any) => {
+    if (opts.system === EXTRACT_PROMPT) {
+      calls.extract++;
+      const x = extractAnswer(opts.payload.customer_messages);
+      return { data: { make: "", model: "", year: "", vin: "", partDescription: "", searchTerms: [], partNumbers: [], ...x }, costUsd: 0.001 };
+    }
+    if (opts.system === MATCH_PROMPT) {
+      calls.match++;
+      calls.lastCandidates = opts.payload.candidates;
+      return { data: matchAnswer(opts.payload.candidates), costUsd: 0.002 };
+    }
+    throw new Error("unexpected Claude call");
+  }) as any;
 });
 
 after(async () => {
@@ -78,156 +118,136 @@ after(async () => {
   await mongo.stop();
 });
 
-test("part numbers and vehicle read from chat text", () => {
+test("part numbers and VINs read from chat text", () => {
   assert.deepEqual(findPartNumbers("Hi do u have 33100-TBA-A01 for my civic? also 8K0941029AA"), ["33100-TBA-A01", "8K0941029AA"]);
   assert.deepEqual(findPartNumbers("price for 9091902240 pls"), ["9091902240"]);
   assert.deepEqual(findPartNumbers("my car is a 2017 honda, call me at 12:30, budget 150.00, years 2016-2018"), []);
-  assert.deepEqual(findPartNumbers("need headlight"), []);
-  assert.equal(findVehicle("need headlight for my 2017 honda civic ex please"), "2017 honda civic ex");
-  assert.equal(findVehicle("2015 Toyota Camry front bumper"), "2015 Toyota Camry");
-  assert.equal(findVehicle("no year here"), "");
+  assert.deepEqual(findVins("vin WATAGDFESFD001525 thanks"), ["WATAGDFESFD001525"]);
+  assert.deepEqual(findPartNumbers("vin WATAGDFESFD001525"), [], "a VIN isn't a part number");
 });
 
-test("settings: webhook address per user, token kept secret, endpoint cleaned", async () => {
+test("settings: webhook address per user, WATI account for chat links, team", async () => {
   const s = await call("/leads/settings");
   assert.equal(s.status, 200);
-  assert.equal(s.json.settings.connected, false);
   assert.match(s.json.settings.webhookUrl, /\/api\/wati\/webhook\/[0-9a-f]{48}$/);
-  const saved = await call("/leads/settings", "PUT", {
-    endpoint: "https://live-mt-server.wati.io/12345/api/v1/", token: "Bearer secret-token", team: ["Ali", "Sara", "Ali"], unavailableAssignee: "Sara",
-  });
+  const saved = await call("/leads/settings", "PUT", { watiAccount: "10253005", team: ["Ali", "Sara", "Ali"], unavailableAssignee: "Sara" });
   assert.equal(saved.status, 200, JSON.stringify(saved.json));
-  assert.equal(saved.json.settings.endpoint, "https://live-mt-server.wati.io/12345");
-  assert.equal(saved.json.settings.connected, true);
+  assert.equal(saved.json.settings.watiAccount, "10253005");
   assert.deepEqual(saved.json.settings.team, ["Ali", "Sara"]);
-  assert.equal(JSON.stringify(saved.json).includes("secret-token"), false, "the token never comes back");
-  assert.equal((await call("/leads/settings", "PUT", { endpoint: "http://insecure.example" })).status, 400);
+  assert.equal((await call("/leads/settings", "PUT", { watiAccount: "https://evil.example" })).status, 400);
   hookUrl = saved.json.settings.webhookUrl.replace(/^.*\/api/, base);
 });
 
-test("webhook: customer message -> lead, green when we have it on eBay, duplicates and our own messages ignored", async () => {
-  assert.equal(await post(hookUrl.replace(/[0-9a-f]{48}$/, "0".repeat(48)), wati({ id: "x", waId: "1", text: "hi" })), 404, "unknown key");
-  assert.equal(await post(hookUrl, wati({ id: "m1", waId: "15551234567", name: "Bob", text: "Do you have 33100-TBA-A01 for 2017 Honda Civic EX?" })), 200);
-  await post(hookUrl, wati({ id: "m1", waId: "15551234567", text: "Do you have 33100-TBA-A01 for 2017 Honda Civic EX?" })); // WATI retried
-  await post(hookUrl, wati({ id: "m2", waId: "15551234567", text: "our reply", owner: true }));
-  await post(hookUrl, wati({ id: "m3", waId: "15551234567", text: "x", eventType: "sentMessageDELIVERED" }));
+test("webhook: messages stored at once, analysed once the customer pauses; duplicates and our own messages ignored", async () => {
+  assert.equal(await post(wati({ id: "x", waId: "1", text: "hi" }), hookUrl.replace(/[0-9a-f]{48}$/, "0".repeat(48))), 404, "unknown key");
+  extractAnswer = (t) => (t.includes("33100") ? { make: "Honda", model: "Civic", year: "2017", partDescription: "front left headlight", searchTerms: ["headlight"] } : {});
+  matchAnswer = (c) => ({ summary: "We have it: 2 on Superior Parts at $189.", matches: c.filter((x) => x.id === ids.civic).map((x) => ({ id: x.id, confidence: "high", reason: "same part number" })) });
+  await post(wati({ id: "m1", waId: "15551234567", name: "Bob", text: "Hello" }));
+  await post(wati({ id: "m2", waId: "15551234567", text: "Do you have 33100-TBA-A01 for 2017 Honda Civic?" }));
+  await post(wati({ id: "m2", waId: "15551234567", text: "Do you have 33100-TBA-A01 for 2017 Honda Civic?" })); // WATI retried
+  await post(wati({ id: "m3", waId: "15551234567", text: "our agent's reply", owner: true }));
+  await post(wati({ id: "m4", waId: "15551234567", text: "x", eventType: "sentMessageDELIVERED" }));
   await settle();
-  const leads = await Lead.find({ userId }).lean();
-  assert.equal(leads.length, 1);
-  const l: any = leads[0];
-  assert.equal(l.name, "Bob");
+  let l: any = await Lead.findOne({ waId: "15551234567" }).lean();
+  assert.ok(l.analyzeAfter, "waiting for the customer to finish");
+  assert.equal(l.availability, "unknown");
+  assert.equal(await LeadMessage.countDocuments({ leadId: l._id }), 2, "Hello + the question, once each");
+
+  await analyzeNow();
+  l = await Lead.findById(l._id).lean();
+  assert.equal(calls.extract, 1, "one analysis for the whole burst");
   assert.deepEqual(l.partNumbers, ["33100-TBA-A01"]);
-  assert.equal(l.vehicle, "2017 Honda Civic EX");
+  assert.deepEqual(l.car, { make: "Honda", model: "Civic", year: "2017", vin: "" });
   assert.equal(l.availability, "in_stock");
-  assert.equal(l.checks[0].ebayQuantity, 2);
-  assert.equal(l.checks[0].fits, "yes");
-  assert.equal(await LeadMessage.countDocuments({ leadId: l._id }), 1, "stored once");
+  assert.equal(l.ai.summary, "We have it: 2 on Superior Parts at $189.");
+  assert.equal(l.ai.matches[0].where, "Superior Parts");
+  assert.equal(l.analyzeAfter, null);
 
   const detail = await call(`/leads/${l._id}`);
-  assert.equal(detail.json.canReply, true);
-  assert.match(detail.json.reply, /Yes, we have 33100-TBA-A01 in stock: .*\$189\.00\. It fits your 2017 Honda Civic EX\./);
+  assert.equal(detail.json.lead.watiLink, "https://live.wati.io/10253005/teamInbox/conv-15551234567");
+  assert.equal(detail.json.messages.length, 2);
+  assert.equal(detail.json.reply, undefined, "no reply box: the chat stays in WATI");
   assert.equal((await call(`/leads/${l._id}`, "GET", undefined, otherCookie)).status, 404, "other users can't see it");
-
-  // a follow-up from the same customer joins the same lead and adds the number
-  await post(hookUrl, wati({ id: "m4", waId: "15551234567", text: "and the coil 90919-02240?" }));
-  await settle();
-  const again: any = await Lead.findById(l._id).lean();
-  assert.deepEqual(again.partNumbers, ["33100-TBA-A01", "90919-02240"]);
-  assert.equal(again.availability, "in_stock");
-  assert.equal(await Lead.countDocuments({ userId }), 1);
+  assert.equal((await call(`/leads/${l._id}/reply`, "POST", { text: "hi" })).status, 404, "no sending from the tool");
 });
 
-test("yellow when only a vendor has it; red goes to procurement automatically", async () => {
-  await post(hookUrl, wati({ id: "v1", waId: "15550000001", text: "need 90919-02240" }));
-  await post(hookUrl, wati({ id: "r1", waId: "15550000002", text: "looking for 52119-AB123 asap" }));
-  await settle();
+test("described part (no number): this car's listings with the part's words, Claude picks the right one", async () => {
+  extractAnswer = () => ({ make: "Nissan", model: "Sunny", year: "2015", partDescription: "gearbox", searchTerms: ["gearbox", "transmission"] });
+  matchAnswer = (c) => ({ summary: "Gearbox for a 2015 Sunny: 1 in stock, $650.", matches: c.map((x) => ({ id: x.id, confidence: "high", reason: "fits 2014-2015 Sunny" })) });
+  await post(wati({ id: "g1", waId: "15550000009", name: "handsome", text: "nissan sunny gearbox 2015" }));
+  await analyzeNow();
+  const l: any = await Lead.findOne({ waId: "15550000009" }).lean();
+  assert.deepEqual(calls.lastCandidates.map((c: any) => c.id), [ids.gearbox], "the headlight isn't a candidate");
+  assert.equal(calls.lastCandidates[0].fits_year, true);
+  assert.equal(l.vehicle, "2015 Nissan Sunny");
+  assert.equal(l.partDescription, "gearbox");
+  assert.equal(l.availability, "in_stock");
+  assert.match(l.ai.summary, /\$650/);
+});
+
+test("vendor only = yellow; unsure = blue; nothing = red, assigned to procurement without asking Claude to match", async () => {
+  extractAnswer = (t) =>
+    t.includes("coil") ? { partDescription: "ignition coil", searchTerms: ["ignition coil"], partNumbers: ["90919-02240"] }
+    : t.includes("headlight") ? { make: "Nissan", model: "Sunny", partDescription: "headlight", searchTerms: ["headlight"] }
+    : { make: "Kia", model: "Pegas", year: "2026", partDescription: "front right headlight", searchTerms: ["headlight"] };
+  matchAnswer = (c) => ({ summary: "", matches: c.map((x) => ({ id: x.id, confidence: x.id === ids.coil ? "high" : "medium", reason: "side not given" })) });
+  await post(wati({ id: "v1", waId: "15550000001", text: "need ignition coil 90919-02240" }));
+  await post(wati({ id: "p1", waId: "15550000002", text: "sunny headlight" }));
+  await post(wati({ id: "r1", waId: "15550000003", text: "فانوس امامي يمين بيجاس ٢٠٢٦" }));
+  const before = calls.match;
+  await analyzeNow();
   const yellow: any = await Lead.findOne({ waId: "15550000001" }).lean();
   assert.equal(yellow.availability, "vendor");
-  assert.equal(yellow.checks[0].vendor.vendorName, "LKQ North");
-  const red: any = await Lead.findOne({ waId: "15550000002" }).lean();
+  assert.equal(yellow.ai.matches[0].where, "LKQ North");
+  const blue: any = await Lead.findOne({ waId: "15550000002" }).lean();
+  assert.equal(blue.availability, "possible", "Claude wasn't sure (side not given)");
+  const red: any = await Lead.findOne({ waId: "15550000003" }).lean();
   assert.equal(red.availability, "not_found");
-  assert.equal(red.assignee, "Sara", "the procurement person from settings");
+  assert.match(red.ai.summary, /Nothing in our eBay listings or vendor sheets matches front right headlight for a 2026 Kia Pegas/);
+  assert.equal(red.assignee, "Sara");
   assert.equal(red.status, "sourcing");
+  assert.equal(calls.match - before, 2, "no Claude match call when there are no candidates");
 
   const list = await call("/leads?status=open");
-  assert.equal(list.json.total, 3);
-  assert.deepEqual(list.json.open, { in_stock: 1, vendor: 1, not_found: 1 });
-  assert.equal((await call("/leads?availability=not_found")).json.leads[0].id, String(red._id));
-  assert.equal((await call("/leads?assignee=Sara")).json.total, 1);
+  assert.deepEqual(list.json.open, { in_stock: 2, vendor: 1, possible: 1, not_found: 1 });
+  assert.equal((await call("/leads?availability=possible")).json.leads[0].id, String(blue._id));
+});
 
-  // the team fixes a number: checked again
-  const fixed = await call(`/leads/${red._id}`, "PATCH", { partNumbers: ["90919-02240"], assignee: "Ali" });
-  assert.equal(fixed.json.lead.availability, "vendor");
+test("team corrections stay: edited fields are checked again and not overwritten by the AI", async () => {
+  const red: any = await Lead.findOne({ waId: "15550000003" }).lean();
+  matchAnswer = (c) => ({ summary: "Found it.", matches: c.map((x) => ({ id: x.id, confidence: "high", reason: "right side" })) });
+  const fixed = await call(`/leads/${red._id}`, "PATCH", { make: "Nissan", model: "Sunny", year: "", partDescription: "headlight", assignee: "Ali" });
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.json));
+  assert.equal(fixed.json.lead.availability, "in_stock");
   assert.equal(fixed.json.lead.assignee, "Ali");
+  // the next customer message is read again, but the corrected car stays
+  await post(wati({ id: "r2", waId: "15550000003", text: "please quick" }));
+  await analyzeNow();
+  const after: any = await Lead.findById(red._id).lean();
+  assert.equal(after.car.make, "Nissan");
+  assert.equal(after.car.model, "Sunny");
+  assert.deepEqual(after.edited.sort(), ["make", "model", "partDescription", "year"]);
 });
 
-test("no part number: Claude reads the request (numbers it invents are dropped); without words it isn't asked", async () => {
-  let asked = 0;
-  const real = researchDeps.ask;
-  researchDeps.ask = (async () => {
-    asked++;
-    return { data: { partNumbers: ["33100 TBA A01", "99999-ZZ999"], vehicle: "2017 Honda Civic", partDescription: "front left headlight" }, costUsd: 0.01 };
-  }) as any;
-  try {
-    const m = await call("/leads", "POST", { name: "Walk-in", text: "the light on the front left of my 2017 civic, old one says 33100 TBA A01" });
-    assert.equal(m.status, 201, JSON.stringify(m.json));
-    assert.equal(asked, 1);
-    assert.deepEqual(m.json.lead.partNumbers, ["33100 TBA A01"], "only numbers really in the message");
-    assert.equal(m.json.lead.partDescription, "front left headlight");
-    assert.equal(m.json.lead.availability, "in_stock");
-    assert.equal(m.json.lead.source, "manual");
-
-    await post(hookUrl, wati({ id: "h1", waId: "15550000003", text: "hello" }));
-    await settle();
-    assert.equal(asked, 1, "a greeting isn't sent to Claude");
-    const hello: any = await Lead.findOne({ waId: "15550000003" }).lean();
-    assert.equal(hello.availability, "unknown");
-    assert.match((await call(`/leads/${hello._id}`)).json.reply, /part number and your vehicle/);
-  } finally {
-    researchDeps.ask = real;
-  }
-});
-
-test("reply: sent through WATI within 24 hours, refused after", async () => {
-  const sent: string[] = [];
-  const real = watiDeps.fetch;
-  watiDeps.fetch = (async (url: string, init: any) => {
-    sent.push(`${url} ${init.headers.Authorization}`);
-    return new Response(JSON.stringify({ ok: true, result: "success", message: { id: "out1", text: "x", type: "text" } }), { status: 200 });
-  }) as any;
-  try {
-    const lead: any = await Lead.findOne({ waId: "15550000001" }).lean();
-    const r = await call(`/leads/${lead._id}/reply`, "POST", { text: "We can get it in 3 days" });
-    assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.deepEqual(sent, ["https://live-mt-server.wati.io/12345/api/v1/sendSessionMessage/15550000001?messageText=We%20can%20get%20it%20in%203%20days Bearer secret-token"]);
-    assert.equal(r.json.lead.status, "quoted");
-    const msgs = (await call(`/leads/${lead._id}`)).json.messages;
-    assert.deepEqual(msgs.map((m: any) => [m.direction, m.by]), [["in", ""], ["out", "parts@example.test"]]);
-
-    await Lead.updateOne({ _id: lead._id }, { $set: { lastInboundAt: new Date(Date.now() - 25 * 3600_000) } });
-    const late = await call(`/leads/${lead._id}/reply`, "POST", { text: "hello?" });
-    assert.equal(late.status, 400);
-    assert.match(late.json.error, /24 hours/);
-    assert.equal(sent.length, 1);
-
-    // WATI refusing the token is reported, not hidden
-    await Lead.updateOne({ _id: lead._id }, { $set: { lastInboundAt: new Date() } });
-    watiDeps.fetch = (async () => new Response("{}", { status: 401 })) as any;
-    const denied = await call(`/leads/${lead._id}/reply`, "POST", { text: "hi" });
-    assert.equal(denied.status, 400);
-    assert.match(denied.json.error, /access token/);
-  } finally {
-    watiDeps.fetch = real;
-  }
+test("Claude off: part numbers still matched exactly; greetings stay grey; manual leads analysed at once", async () => {
+  await call("/leads/settings", "PUT", { useClaude: false });
+  const before = calls.extract;
+  const m = await call("/leads", "POST", { name: "Walk-in", text: "need 90919-02240" });
+  assert.equal(m.status, 201, JSON.stringify(m.json));
+  assert.equal(m.json.lead.availability, "vendor");
+  await post(wati({ id: "h1", waId: "15550000004", text: "hello" }));
+  await analyzeNow();
+  assert.equal((await Lead.findOne({ waId: "15550000004" }).lean())!.availability, "unknown");
+  assert.equal(calls.extract, before, "Claude not used");
+  await call("/leads/settings", "PUT", { useClaude: true });
 });
 
 test("a won/lost lead is closed: the customer's next message starts a new lead; delete removes messages", async () => {
   const lead: any = await Lead.findOne({ waId: "15550000002" }).lean();
   await call(`/leads/${lead._id}`, "PATCH", { status: "won" });
-  await post(hookUrl, wati({ id: "n1", waId: "15550000002", text: "thanks, also need 90919-02240" }));
+  await post(wati({ id: "n1", waId: "15550000002", text: "thanks, also need 90919-02240" }));
   await settle();
   assert.equal(await Lead.countDocuments({ waId: "15550000002" }), 2);
   assert.equal((await call(`/leads/${lead._id}`, "DELETE")).status, 200);
   assert.equal(await LeadMessage.countDocuments({ leadId: lead._id }), 0);
-  assert.equal(await WatiSettings.countDocuments({ userId: new Types.ObjectId(userId) }), 1);
 });

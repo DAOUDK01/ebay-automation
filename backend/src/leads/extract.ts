@@ -1,28 +1,26 @@
-/** Read part numbers and the vehicle out of a customer's WhatsApp message. */
+/** Read what a customer wants from their WhatsApp messages: car, VIN, parts, part numbers. */
 import type { Types } from "mongoose";
-import { dedupe, isPartNumberLike, normPn } from "../master/partNumbers";
-import { addMasterUsage, masterSpend } from "../master/models";
-import { claudeConfig, researchDeps } from "../master/research";
 import { env } from "../config/env";
+import { addMasterUsage, masterSpend } from "../master/models";
+import { dedupe, isPartNumberLike, normPn } from "../master/partNumbers";
+import { claudeConfig, researchDeps } from "../master/research";
 
 const YEAR = /\b(19[5-9]\d|20[0-4]\d)\b/;
 
 /**
  * Part numbers written in a message: dashed ("33100-TBA-A01"), mixed letters+digits ("8K0941029AA"),
- * long plain numbers ("9091902240"). Years, prices, phone-length numbers and ordinary words are left out.
+ * long plain numbers ("9091902240"). Years, prices, dates, VINs and ordinary words are left out.
  */
 export function findPartNumbers(text: string): string[] {
   const t = String(text ?? "");
+  const vins = new Set(findVins(t).map(normPn));
   const out: string[] = [];
-  // dashed or dotted groups: 33100-TBA-A01, 90919-02240, 4L0.941.003
   for (const m of t.matchAll(/\b[A-Z0-9]{2,}(?:[-.][A-Z0-9]{1,}){1,4}\b/gi)) out.push(m[0]);
-  // one token with letters and digits, 6+ long: 8K0941029AA, 68232421AA, HO2502165
   for (const m of t.matchAll(/\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,20}\b/gi)) out.push(m[0]);
-  // plain numbers 6-13 digits (not 10+ digit phone numbers with a leading +)
   for (const m of t.matchAll(/(?<![+\d])\b\d{6,13}\b/g)) out.push(m[0]);
   return dedupe(
     out.filter((p) => {
-      if (!isPartNumberLike(p)) return false;
+      if (!isPartNumberLike(p) || vins.has(normPn(p))) return false;
       if (/^(19|20)\d\d[-.](19|20)?\d\d$/.test(p)) return false; // year range
       if (/^\d+[.,]\d{1,2}$/.test(p)) return false; // a price
       if (/^\d{1,2}[-.]\d{1,2}[-.]\d{2,4}$/.test(p)) return false; // a date
@@ -31,7 +29,12 @@ export function findPartNumbers(text: string): string[] {
   ).slice(0, 10);
 }
 
-/** "2017 Honda Civic" from "need headlight for my 2017 honda civic ex please" (year + up to 3 words). */
+/** 17-character VINs (no I, O or Q), e.g. JHMFC1F37HX000000. */
+export function findVins(text: string): string[] {
+  return dedupe([...String(text ?? "").toUpperCase().matchAll(/\b[A-HJ-NPR-Z0-9]{17}\b/g)].map((m) => m[0]).filter((v) => /\d/.test(v) && /[A-Z]/.test(v)));
+}
+
+/** "2017 honda civic" from "need headlight for my 2017 honda civic ex please" (year + up to 3 words). */
 export function findVehicle(text: string): string {
   const t = String(text ?? "");
   const m = YEAR.exec(t);
@@ -46,54 +49,95 @@ export function findVehicle(text: string): string {
   return words.length ? `${m[1]} ${words.join(" ")}` : "";
 }
 
-export const EXTRACT_PROMPT = `You read WhatsApp messages that customers send to an auto parts seller.
-Return the part numbers the customer asks about (OEM, aftermarket or interchange numbers, exactly as written),
-the vehicle if they name one (year make model trim, as written), and a short description of the part they want.
-Only return part numbers that appear in the message. If there are none, return an empty list.`;
+export const EXTRACT_PROMPT = `You read the WhatsApp messages a customer sent to a used / new auto parts seller (English, Arabic or mixed).
+Work out what they want:
+- car: make, model, year and VIN if they gave them (translate Arabic names to the usual English name, e.g. "بيجاس" -> Kia Pegas; leave a value empty if it isn't said or clearly implied)
+- partDescription: the parts they ask for, short, in English, with side/position ("front right headlight, right side mirror")
+- searchTerms: 2-8 short English words or phrases a seller would use in an eBay listing title for these parts ("headlight", "head lamp", "side mirror", "door mirror", "gearbox", "transmission")
+- partNumbers: OEM / aftermarket / interchange numbers exactly as written in the messages (none if there are none; never invent one)
+Ignore greetings, prices, cities and the seller's own messages.`;
 
 export const EXTRACT_SCHEMA = {
   type: "object",
   additionalProperties: false,
   properties: {
-    partNumbers: { type: "array", items: { type: "string" } },
-    vehicle: { type: "string" },
+    make: { type: "string" },
+    model: { type: "string" },
+    year: { type: "string" },
+    vin: { type: "string" },
     partDescription: { type: "string" },
+    searchTerms: { type: "array", items: { type: "string" } },
+    partNumbers: { type: "array", items: { type: "string" } },
   },
-  required: ["partNumbers", "vehicle", "partDescription"],
+  required: ["make", "model", "year", "vin", "partDescription", "searchTerms", "partNumbers"],
 } as const;
 
 export interface Extracted {
   partNumbers: string[];
-  vehicle: string;
+  make: string;
+  model: string;
+  year: string;
+  vin: string;
   partDescription: string;
-  /** "" = found without Claude; otherwise why Claude wasn't used or failed */
+  searchTerms: string[];
+  /** "" when fine; otherwise why Claude wasn't used or failed (the regex results are still returned) */
   note: string;
   costUsd: number;
 }
 
-/** Regex first; Claude only when the message has words but no recognizable number (and budget is left). */
+export async function budgetLeft(userId: Types.ObjectId | string) {
+  return (await masterSpend(userId)) < env.masterClaudeBudgetUsd;
+}
+
+/** Regex for part numbers / VIN / year always; Claude for the rest when allowed and the budget isn't used up. */
 export async function extractRequest(userId: Types.ObjectId | string, text: string, useClaude = true): Promise<Extracted> {
-  const partNumbers = findPartNumbers(text);
-  const vehicle = findVehicle(text);
-  if (partNumbers.length) return { partNumbers, vehicle, partDescription: "", note: "", costUsd: 0 };
-  const words = String(text ?? "").trim().split(/\s+/).filter((w) => /[a-z]/i.test(w));
-  if (!useClaude || words.length < 3) return { partNumbers, vehicle, partDescription: "", note: "", costUsd: 0 };
-  if ((await masterSpend(userId)) >= env.masterClaudeBudgetUsd) return { partNumbers, vehicle, partDescription: "", note: "Claude budget used up this month", costUsd: 0 };
+  const t = String(text ?? "").slice(-4000);
+  const vehicle = findVehicle(t);
+  const base: Extracted = {
+    partNumbers: findPartNumbers(t),
+    make: "",
+    model: "",
+    year: YEAR.exec(t)?.[1] ?? "",
+    vin: findVins(t)[0] ?? "",
+    partDescription: "",
+    searchTerms: [],
+    note: "",
+    costUsd: 0,
+  };
+  if (vehicle) {
+    const [, make = "", ...model] = vehicle.split(" ");
+    Object.assign(base, { make, model: model.join(" ") });
+  }
+  const words = t.split(/\s+/).filter((w) => /\p{L}/u.test(w));
+  if (!useClaude || words.length < 2) return base;
+  if (!(await budgetLeft(userId))) return { ...base, note: "Claude budget used up this month" };
   try {
-    const r = await researchDeps.ask<{ partNumbers: string[]; vehicle: string; partDescription: string }>({
+    const r = await researchDeps.ask<Omit<Extracted, "note" | "costUsd">>({
       system: EXTRACT_PROMPT,
-      payload: { message: String(text).slice(0, 2000) },
+      payload: { customer_messages: t },
       schema: EXTRACT_SCHEMA as any,
       ...claudeConfig(),
-      maxTokens: 1500,
+      maxTokens: 2000,
     });
     await addMasterUsage(userId, r.costUsd);
-    // keep only numbers that really are in the message (no invented ones)
-    const inText = normPn(text);
-    const found = dedupe((r.data.partNumbers ?? []).filter((p) => isPartNumberLike(p) && inText.includes(normPn(p)))).slice(0, 10);
-    return { partNumbers: found, vehicle: r.data.vehicle?.trim() || vehicle, partDescription: r.data.partDescription?.trim() ?? "", note: "", costUsd: r.costUsd };
+    const d = r.data;
+    // keep only numbers that really are in the messages (no invented ones)
+    const inText = normPn(t);
+    const pns = (d.partNumbers ?? []).filter((p) => isPartNumberLike(p) && inText.includes(normPn(p)));
+    const vin = (d.vin ?? "").toUpperCase().replace(/\s/g, "");
+    return {
+      partNumbers: dedupe([...base.partNumbers, ...pns]).slice(0, 10),
+      make: d.make?.trim() || base.make,
+      model: d.model?.trim() || base.model,
+      year: /^(19|20)\d\d$/.test(d.year?.trim() ?? "") ? d.year.trim() : base.year,
+      vin: base.vin || (inText.includes(normPn(vin)) && vin.length === 17 ? vin : ""),
+      partDescription: d.partDescription?.trim() ?? "",
+      searchTerms: dedupe((d.searchTerms ?? []).map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 3)).slice(0, 8),
+      note: "",
+      costUsd: r.costUsd,
+    };
   } catch (e: any) {
     if (e?.costUsd) await addMasterUsage(userId, e.costUsd);
-    return { partNumbers, vehicle, partDescription: "", note: `Claude couldn't read it: ${String(e?.message ?? e).slice(0, 150)}`, costUsd: 0 };
+    return { ...base, note: `Claude couldn't read the messages: ${String(e?.message ?? e).slice(0, 150)}` };
   }
 }

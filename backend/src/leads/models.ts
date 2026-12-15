@@ -7,8 +7,11 @@ import { Schema, model } from "mongoose";
 
 export const LEAD_STATUSES = ["new", "sourcing", "quoted", "won", "lost"] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
-/** in_stock = on our eBay listings (green), vendor = only a vendor has it (yellow), not_found = nobody (red) */
-export const AVAILABILITY = ["in_stock", "vendor", "not_found", "unknown"] as const;
+/**
+ * in_stock = on our eBay listings (green), vendor = only a vendor has it (yellow), possible = the AI found
+ * parts that may be it but isn't sure (blue), not_found = nobody (red), unknown = not enough to check yet (grey)
+ */
+export const AVAILABILITY = ["in_stock", "vendor", "possible", "not_found", "unknown"] as const;
 export type Availability = (typeof AVAILABILITY)[number];
 
 // ---------------------------------------------------------------- per-user WATI connection + team
@@ -67,8 +70,31 @@ const leadSchema = new Schema(
     availability: { type: String, enum: AVAILABILITY, default: "unknown" },
     partNumbers: { type: [String], default: [] },
     vehicle: { type: String, default: "" },
-    /** what Claude made of the request when it had no part number ("front left headlight") */
+    /** what the customer asked for, in short ("front left headlight, side mirror") */
     partDescription: { type: String, default: "" },
+    car: {
+      make: { type: String, default: "" },
+      model: { type: String, default: "" },
+      year: { type: String, default: "" },
+      vin: { type: String, default: "" },
+    },
+    /** English words to find the part in listing titles ("headlight", "head lamp") */
+    searchTerms: { type: [String], default: [] },
+    /** the AI's inventory check: verdict, a sentence for the team, the listings / vendor rows that may be it */
+    ai: {
+      verdict: { type: String, default: "" },
+      summary: { type: String, default: "" },
+      matches: { type: [Schema.Types.Mixed], default: [] },
+      checkedAt: { type: Date, default: null },
+      error: { type: String, default: "" },
+      costUsd: { type: Number, default: 0 },
+    },
+    /** WATI conversation id, for the "open the chat in WATI" link */
+    conversationId: { type: String, default: "" },
+    /** fields the team corrected by hand (car.make, partNumbers, ...): the AI doesn't overwrite them */
+    edited: { type: [String], default: [] },
+    /** analysed by the worker once the customer stops typing for a moment (several messages, one check) */
+    analyzeAfter: { type: Date, default: null },
     checks: { type: [partCheckSchema], default: [] },
     assignee: { type: String, default: "" },
     notes: { type: String, default: "" },
@@ -84,6 +110,7 @@ const leadSchema = new Schema(
 );
 leadSchema.index({ userId: 1, lastMessageAt: -1 });
 leadSchema.index({ userId: 1, waId: 1, status: 1 });
+leadSchema.index({ analyzeAfter: 1 });
 export const Lead = model("Lead", leadSchema);
 
 const leadMessageSchema = new Schema(

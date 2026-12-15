@@ -22,8 +22,8 @@ export default function LeadsLayout({ children }: { children: ReactNode }) {
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Leads</h1>
           <p className="text-sm text-slate-500">
-            WhatsApp part requests from WATI. Each part number is checked against our eBay stock and vendors: green = we have it, yellow = a vendor
-            has it, red = goes to procurement.
+            WhatsApp part requests from WATI. The AI reads each conversation (car, parts, part numbers) and checks our eBay listings and vendor
+            sheets: green = we have it, yellow = a vendor has it, blue = possible match, red = not in stock (goes to procurement).
           </p>
         </div>
       </div>

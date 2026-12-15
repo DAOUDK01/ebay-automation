@@ -14,6 +14,7 @@ import { enqueue, jobCancelled } from "./services/jobs";
 import { defaultDeps, pushProposals, runBatch, syncIfDue, syncListings } from "./services/pipeline";
 import { purgeStoreData } from "./services/storeData";
 import { refreshDueFeeds } from "./master/imports";
+import { analyzeDueLeads } from "./leads/process";
 import { runAccountSync, syncableModules } from "./services/accountSync";
 
 const WORKER_ID = `${os.hostname()}:${process.pid}`;
@@ -155,6 +156,7 @@ async function main() {
       await scheduleStores();
       await scheduleAccountSync();
       await refreshDueFeeds((m) => logger.info(m)); // vendor sheet links
+      await analyzeDueLeads(); // WhatsApp leads: AI reads the request and checks inventory
       let job;
       while (!shuttingDown && (job = await claimJob())) {
         logger.info(`running job ${job._id} type=${job.type} store=${job.storeId}`);
