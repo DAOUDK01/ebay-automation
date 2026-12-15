@@ -12,6 +12,7 @@ import ebayRoutes from "./routes/ebay";
 import listingRoutes from "./routes/listings";
 import storeRoutes from "./routes/stores";
 import { mountModules } from "./modules";
+import { masterRouter } from "./master/routes";
 
 export function createApp() {
   const app = express();
@@ -30,6 +31,7 @@ export function createApp() {
   app.use("/api/stores/:storeId/listings", requireAuth, listingRoutes);
   app.use("/api/stores/:storeId/batches", requireAuth, batchesRouter);
   app.use("/api/stores/:storeId/proposals", requireAuth, proposalsRouter);
+  app.use("/api/master", requireAuth, masterRouter()); // Master Inventory (all accounts of the user)
   mountModules(app); // orders, returns, messages, ... (src/modules/*)
   app.use("/api/stores", requireAuth, storeRoutes);
 

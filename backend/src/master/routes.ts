@@ -1,0 +1,295 @@
+/** /api/master - Master Inventory (signed-in user, across all their eBay accounts). */
+import express, { Router, type Request } from "express";
+import { Types } from "mongoose";
+import { z } from "zod";
+import { env } from "../config/env";
+import { clientsFor } from "../lib/ebay/sell";
+import { HttpError, parseBody } from "../middleware/error";
+import { Store, type StoreDocument } from "../models/Store";
+import { enqueue } from "../services/jobs";
+import { loadDetails } from "./catalog";
+import { downloadFile, MAX_FILE_BYTES } from "./fetchFile";
+import { applyImport, loadFile, preview, refreshFeed, saveFile } from "./imports";
+import { ImportChunk, ImportFile, ListingPart, masterSpend, Vendor, VendorItem } from "./models";
+import { normPn } from "./partNumbers";
+import { researchPart, suggestMappingWithClaude } from "./research";
+import { searchParts } from "./search";
+import { cleanMapping, dataRows, headersOf } from "./sheets";
+
+const uid = (req: Request) => new Types.ObjectId(req.userId!);
+const oid = (v: unknown, what: string) => {
+  const s = String(v ?? "");
+  if (!Types.ObjectId.isValid(s) || !/^[0-9a-f]{24}$/i.test(s)) throw new HttpError(404, `${what} not found`);
+  return new Types.ObjectId(s);
+};
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const page = (req: Request) => Math.max(1, Math.min(10_000, Number(req.query.page) || 1));
+
+async function vendorOf(req: Request, id = req.params.vendorId) {
+  const v = await Vendor.findOne({ _id: oid(id, "Vendor"), userId: uid(req) });
+  if (!v) throw new HttpError(404, "Vendor not found");
+  return v;
+}
+
+const httpsUrl = z.string().trim().max(2000).refine((u) => {
+  try {
+    return new URL(u).protocol === "https:";
+  } catch {
+    return false;
+  }
+}, "must be an https:// link");
+
+const vendorSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  contact: z.string().max(300).optional(),
+  notes: z.string().max(2000).optional(),
+  leadTimeDays: z.number().int().min(0).max(365).nullable().optional(),
+  defaultCondition: z.string().max(60).optional(),
+  feed: z.object({ url: z.union([httpsUrl, z.literal("")]), refreshHours: z.number().int().min(0).max(24 * 30) }).optional(),
+});
+
+const publicVendor = (v: any) => ({
+  id: String(v._id),
+  name: v.name,
+  contact: v.contact,
+  notes: v.notes,
+  leadTimeDays: v.leadTimeDays,
+  defaultCondition: v.defaultCondition,
+  feed: { url: v.feed?.url ?? "", refreshHours: v.feed?.refreshHours ?? 0, nextAt: v.feed?.nextAt ?? null, lastError: v.feed?.lastError ?? "" },
+  hasMapping: !!v.mapping?.partNumber,
+  lastImport: v.lastImport,
+  itemCount: v.itemCount ?? 0,
+  createdAt: v.createdAt,
+});
+
+export function masterRouter() {
+  const r = Router();
+
+  // ------------------------------------------------------------ overview + search
+  r.get("/summary", async (req, res) => {
+    const stores = await Store.find({ userId: uid(req) }).select("_id name ebayUserId").lean();
+    const ids = stores.map((s) => s._id);
+    const per = await ListingPart.aggregate([
+      { $match: { storeId: { $in: ids } } },
+      {
+        $group: {
+          _id: "$storeId",
+          listings: { $sum: 1 },
+          active: { $sum: { $cond: [{ $eq: ["$status", "active"] }, 1, 0] } },
+          withDetails: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "active"] }, { $ne: ["$detailsAt", null] }, { $eq: ["$detailsError", ""] }] }, 1, 0] } },
+          withFitment: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "active"] }, { $gt: ["$compatCount", 0] }] }, 1, 0] } },
+          withPartNumber: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "active"] }, { $gt: [{ $size: "$partNumbers" }, 0] }] }, 1, 0] } },
+          units: { $sum: { $cond: [{ $eq: ["$status", "active"] }, { $ifNull: ["$quantity", 0] }, 0] } },
+          updatedAt: { $max: "$updatedAt" },
+        },
+      },
+    ]);
+    const vendors = await Vendor.find({ userId: uid(req) }).select("itemCount").lean();
+    res.json({
+      stores: stores.map((s) => ({ id: String(s._id), name: s.name || s.ebayUserId, ...(per.find((p) => String(p._id) === String(s._id)) ?? { listings: 0, active: 0, withDetails: 0, withFitment: 0, withPartNumber: 0, units: 0, updatedAt: null }), _id: undefined })),
+      vendors: vendors.length,
+      vendorItems: vendors.reduce((a, v) => a + (v.itemCount ?? 0), 0),
+      claude: { spentUsd: await masterSpend(uid(req)), budgetUsd: env.masterClaudeBudgetUsd },
+    });
+  });
+
+  r.get("/search", async (req, res) => {
+    const q = String(req.query.q ?? "").trim();
+    if (!q) throw new HttpError(400, "Enter a part number or keywords");
+    res.json(await searchParts(uid(req), q, String(req.query.vehicle ?? "")));
+  });
+
+  r.post("/research", async (req, res) => {
+    const body = parseBody(z.object({ partNumber: z.string().trim().min(1).max(60), force: z.boolean().optional() }), req.body);
+    res.json({ research: await researchPart(uid(req), body.partNumber, body.force) });
+  });
+
+  // ------------------------------------------------------------ eBay listings index
+  r.get("/listings", async (req, res) => {
+    const stores = await Store.find({ userId: uid(req) }).select("_id name ebayUserId").lean();
+    const name = new Map(stores.map((s) => [String(s._id), s.name || s.ebayUserId]));
+    const filter: Record<string, any> = { storeId: { $in: stores.map((s) => s._id) } };
+    if (req.query.store) filter.storeId = oid(req.query.store, "Store");
+    if (!stores.some((s) => String(s._id) === String(filter.storeId)) && req.query.store) throw new HttpError(404, "Store not found");
+    const show = String(req.query.show ?? "active");
+    if (show !== "all") filter.status = "active";
+    if (show === "no_part_number") filter.partNumbers = { $size: 0 };
+    if (show === "no_fitment") filter.compatCount = 0;
+    if (show === "not_read") filter.detailsAt = null;
+    if (show === "in_stock") filter.quantity = { $gt: 0 };
+    const q = String(req.query.q ?? "").trim();
+    if (q) {
+      const n = normPn(q);
+      filter.$or = [{ title: { $regex: esc(q), $options: "i" } }, ...(n.length >= 3 ? [{ partNumbers: { $regex: `^${esc(n)}` } }, { skuNorm: n }] : []), { itemId: q }];
+    }
+    const p = page(req);
+    const [items, total] = await Promise.all([
+      ListingPart.find(filter).sort({ status: 1, title: 1 }).skip((p - 1) * 50).limit(50).select("-compat").lean(),
+      ListingPart.countDocuments(filter),
+    ]);
+    res.json({
+      total,
+      page: p,
+      pageSize: 50,
+      items: items.map((d: any) => ({
+        storeId: String(d.storeId), storeName: name.get(String(d.storeId)) ?? "", itemId: d.itemId, title: d.title, sku: d.sku, url: d.url,
+        imageUrl: d.imageUrl, price: d.price, currency: d.currency, quantity: d.quantity, status: d.status, condition: d.condition,
+        partNumbers: d.partNumbersRaw, compatCount: d.compatCount, detailsAt: d.detailsAt, detailsError: d.detailsError,
+      })),
+    });
+  });
+
+  /** read one listing in full from eBay now (part numbers + fitment) */
+  r.post("/listings/:storeId/:itemId/details", async (req, res) => {
+    const store = (await Store.findOne({ _id: oid(req.params.storeId, "Store"), userId: uid(req) })) as StoreDocument | null;
+    if (!store) throw new HttpError(404, "Store not found");
+    const itemId = String(req.params.itemId);
+    if (!(await ListingPart.exists({ storeId: store._id, itemId }))) throw new HttpError(404, "Listing not found");
+    await loadDetails(store, clientsFor(store).trading, itemId);
+    const d: any = await ListingPart.findOne({ storeId: store._id, itemId }).select("-compat").lean();
+    if (d.detailsError) throw new HttpError(502, d.detailsError);
+    res.json({ ok: true, compatCount: d.compatCount, partNumbers: d.partNumbersRaw });
+  });
+
+  /** refresh stock + the index for every account now (runs in the worker) */
+  r.post("/sync", async (req, res) => {
+    const stores = await Store.find({ userId: uid(req) }).select("_id").lean();
+    for (const s of stores) await enqueue(s._id, "account_sync", { modules: ["inventory", "catalog"], trigger: "manual" });
+    res.status(202).json({ queued: stores.length });
+  });
+
+  // ------------------------------------------------------------ vendors
+  r.get("/vendors", async (req, res) => {
+    res.json({ vendors: (await Vendor.find({ userId: uid(req) }).sort({ name: 1 }).lean()).map(publicVendor) });
+  });
+
+  r.post("/vendors", async (req, res) => {
+    const body = parseBody(vendorSchema, req.body);
+    const v = await Vendor.create({ ...body, userId: uid(req), feed: { ...(body.feed ?? { url: "", refreshHours: 0 }), nextAt: null } });
+    res.status(201).json({ vendor: publicVendor(v) });
+  });
+
+  r.get("/vendors/:vendorId", async (req, res) => {
+    res.json({ vendor: publicVendor(await vendorOf(req)) });
+  });
+
+  r.patch("/vendors/:vendorId", async (req, res) => {
+    const v = await vendorOf(req);
+    const body = parseBody(vendorSchema.partial(), req.body);
+    const { feed, ...rest } = body;
+    Object.assign(v, rest);
+    if (feed) {
+      const changed = feed.url !== v.feed?.url || feed.refreshHours !== v.feed?.refreshHours;
+      v.set("feed.url", feed.url);
+      v.set("feed.refreshHours", feed.refreshHours);
+      if (changed) v.set("feed.nextAt", feed.refreshHours ? new Date(Date.now() + feed.refreshHours * 3600_000) : null);
+    }
+    await v.save();
+    res.json({ vendor: publicVendor(v) });
+  });
+
+  r.delete("/vendors/:vendorId", async (req, res) => {
+    const v = await vendorOf(req);
+    const files = await ImportFile.find({ vendorId: v._id }).select("_id").lean();
+    await Promise.all([VendorItem.deleteMany({ vendorId: v._id }), ImportChunk.deleteMany({ fileId: { $in: files.map((f) => f._id) } }), ImportFile.deleteMany({ vendorId: v._id })]);
+    await v.deleteOne();
+    res.json({ ok: true });
+  });
+
+  r.get("/vendors/:vendorId/items", async (req, res) => {
+    const v = await vendorOf(req);
+    const filter: Record<string, any> = { vendorId: v._id };
+    const q = String(req.query.q ?? "").trim();
+    if (q) {
+      const n = normPn(q);
+      filter.$or = [{ title: { $regex: esc(q), $options: "i" } }, { fitment: { $regex: esc(q), $options: "i" } }, ...(n.length >= 3 ? [{ partNumbers: { $regex: `^${esc(n)}` } }] : [])];
+    }
+    if (req.query.show === "in_stock") filter.$and = [{ $or: [{ quantity: { $gt: 0 } }, { quantity: null, inStock: true }] }];
+    const p = page(req);
+    const [items, total] = await Promise.all([VendorItem.find(filter).sort({ partNumber: 1 }).skip((p - 1) * 50).limit(50).lean(), VendorItem.countDocuments(filter)]);
+    res.json({ total, page: p, pageSize: 50, items: items.map((i: any) => ({ ...i, id: String(i._id), _id: undefined, userId: undefined, vendorId: undefined })) });
+  });
+
+  // ------------------------------------------------------------ sheet imports
+  r.post("/vendors/:vendorId/upload", express.raw({ type: () => true, limit: MAX_FILE_BYTES }), async (req, res) => {
+    const v = await vendorOf(req);
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const name = String(req.query.name ?? "upload.csv").slice(0, 200);
+    const file = await saveFile(req.userId!, v._id, name, buf);
+    res.status(201).json(await preview(req.userId!, v, String(file._id)));
+  });
+
+  /** load the vendor's sheet link (and remember it) */
+  r.post("/vendors/:vendorId/link", async (req, res) => {
+    const v = await vendorOf(req);
+    const { url } = parseBody(z.object({ url: httpsUrl }), req.body);
+    let got;
+    try {
+      got = await downloadFile(url);
+    } catch (e: any) {
+      throw new HttpError(400, e?.message ?? String(e));
+    }
+    const file = await saveFile(req.userId!, v._id, got.name, got.buf, "link");
+    if (v.feed?.url !== url) {
+      v.set("feed.url", url);
+      await v.save();
+    }
+    res.status(201).json(await preview(req.userId!, v, String(file._id)));
+  });
+
+  const fileVendor = async (req: Request) => {
+    const file = await ImportFile.findOne({ _id: oid(req.params.fileId, "Upload"), userId: uid(req) }).lean();
+    if (!file) throw new HttpError(404, "This upload expired - upload the file again");
+    return vendorOf(req, String(file.vendorId));
+  };
+  const sheetOpts = (src: any) => ({
+    sheet: src.sheet ? String(src.sheet) : undefined,
+    headerRow: src.headerRow === undefined || src.headerRow === "" ? undefined : Math.max(0, Number(src.headerRow) || 0),
+  });
+
+  r.get("/imports/:fileId", async (req, res) => {
+    const v = await fileVendor(req);
+    res.json(await preview(req.userId!, v, req.params.fileId, sheetOpts(req.query)));
+  });
+
+  r.post("/imports/:fileId/suggest", async (req, res) => {
+    const v = await fileVendor(req);
+    const p = await preview(req.userId!, v, req.params.fileId, sheetOpts(req.body ?? {}));
+    const { tables } = await loadFile(req.userId!, req.params.fileId);
+    const rows = (tables.find((t) => t.name === p.sheet) ?? tables[0]).rows;
+    res.json(await suggestMappingWithClaude(uid(req), p.headers, dataRows(rows, p.headerRow).slice(0, 15)));
+  });
+
+  r.post("/imports/:fileId/apply", async (req, res) => {
+    const v = await fileVendor(req);
+    const body = parseBody(
+      z.object({ sheet: z.string().optional(), headerRow: z.number().int().min(0), mapping: z.record(z.string(), z.any()), mode: z.enum(["replace", "merge"]) }),
+      req.body,
+    );
+    const { file, tables } = await loadFile(req.userId!, req.params.fileId);
+    const table = tables.find((t) => t.name === body.sheet) ?? tables[0];
+    const width = headersOf(table.rows, body.headerRow).length;
+    const result = await applyImport(v, table.rows, {
+      headerRow: body.headerRow,
+      mapping: cleanMapping(body.mapping, width),
+      mode: body.mode,
+      fileName: file.fileName,
+      sheet: table.name,
+    });
+    res.json({ result, vendor: publicVendor(await Vendor.findById(v._id).lean()) });
+  });
+
+  r.post("/vendors/:vendorId/refresh", async (req, res) => {
+    const v = await vendorOf(req);
+    try {
+      const result = await refreshFeed(v);
+      await Vendor.updateOne({ _id: v._id }, { $set: { "feed.lastError": "" } });
+      res.json({ result, vendor: publicVendor(await Vendor.findById(v._id).lean()) });
+    } catch (e: any) {
+      await Vendor.updateOne({ _id: v._id }, { $set: { "feed.lastError": String(e?.message ?? e).slice(0, 400) } });
+      throw new HttpError(e?.status ?? 400, e?.message ?? String(e));
+    }
+  });
+
+  return r;
+}

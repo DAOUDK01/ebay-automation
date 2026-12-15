@@ -1,5 +1,6 @@
 /** A connection eBay refuses: recognised, recorded on the store, shown as "Reconnect eBay", cleared by reconnecting. */
 process.env.JWT_SECRET = "test-secret";
+process.env.ALLOW_REGISTRATION = "true";
 process.env.ENCRYPTION_KEY = "test-key";
 process.env.EBAY_CLIENT_ID = "APP-1";
 process.env.EBAY_CLIENT_SECRET = "CERT-1";
@@ -155,7 +156,7 @@ test("the store API shows it; reconnecting clears it and the optimizer's error, 
     "liberty_parts",
   );
   const state = jwt.sign({ uid: userId }, "test-secret", { expiresIn: "20m" });
-  const res = await realFetch(`${base}/ebay/callback?code=abc&state=${state}`, { redirect: "manual" });
+  const res = await realFetch(`${base}/ebay/callback?code=abc&state=${state}`, { redirect: "manual", headers: { cookie } });
   assert.equal(res.status, 302);
   assert.match(res.headers.get("location")!, new RegExp(`/stores/${store._id}\\?connected=1`));
 

@@ -29,16 +29,26 @@ export function setSessionCookie(res: Response, userId: string) {
   });
 }
 
+/** The signed-in user of this request, or null (no session, or an expired one). */
+export function sessionUserId(req: Request): string | null {
+  const token = req.cookies?.[AUTH_COOKIE] || req.headers.authorization?.replace(/^Bearer /, "");
+  if (!token) return null;
+  try {
+    // other tokens signed with the same secret (the eBay connection link) have no `sub`: not a session
+    const { sub } = jwt.verify(token, env.jwtSecret) as { sub?: unknown };
+    return typeof sub === "string" && sub ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
 export function requireAuth(req: Request, _res: Response, next: NextFunction) {
   const token = req.cookies?.[AUTH_COOKIE] || req.headers.authorization?.replace(/^Bearer /, "");
   if (!token) return next(new HttpError(401, "Not signed in"));
-  try {
-    const payload = jwt.verify(token, env.jwtSecret) as { sub: string };
-    req.userId = payload.sub;
-    next();
-  } catch {
-    next(new HttpError(401, "Session expired - please sign in again"));
-  }
+  const userId = sessionUserId(req);
+  if (!userId) return next(new HttpError(401, "Session expired - please sign in again"));
+  req.userId = userId;
+  next();
 }
 
 /** Loads :storeId (or :id) and verifies it belongs to the signed-in user. */

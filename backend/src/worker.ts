@@ -12,6 +12,8 @@ import { resolveSettings, Store, type StoreDocument } from "./models/Store";
 import { monthSpend } from "./models/Usage";
 import { enqueue, jobCancelled } from "./services/jobs";
 import { defaultDeps, pushProposals, runBatch, syncIfDue, syncListings } from "./services/pipeline";
+import { purgeStoreData } from "./services/storeData";
+import { refreshDueFeeds } from "./master/imports";
 import { runAccountSync, syncableModules } from "./services/accountSync";
 
 const WORKER_ID = `${os.hostname()}:${process.pid}`;
@@ -131,6 +133,8 @@ async function runJob(job: InstanceType<typeof Job>) {
     }
   } finally {
     clearInterval(heartbeat);
+    // the store was deleted while this job ran: remove what the job saved after that
+    if (!(await Store.exists({ _id: job.storeId }))) await purgeStoreData(job.storeId);
   }
 }
 
@@ -150,6 +154,7 @@ async function main() {
       await recoverStaleJobs();
       await scheduleStores();
       await scheduleAccountSync();
+      await refreshDueFeeds((m) => logger.info(m)); // vendor sheet links
       let job;
       while (!shuttingDown && (job = await claimJob())) {
         logger.info(`running job ${job._id} type=${job.type} store=${job.storeId}`);

@@ -24,6 +24,14 @@ export const env = {
   get encryptionKey() {
     return required("ENCRYPTION_KEY");
   },
+  /** "true" lets anyone sign up. Otherwise only the first account can be created (it uses the owner's Claude key). */
+  get allowRegistration() {
+    return process.env.ALLOW_REGISTRATION === "true";
+  },
+  /** monthly Claude spend cap per user for Master Inventory (part research, column mapping help) */
+  get masterClaudeBudgetUsd() {
+    return Number(process.env.MASTER_CLAUDE_BUDGET_USD || 25);
+  },
   isProd: process.env.NODE_ENV === "production",
   ebay: {
     env: ebayEnv,

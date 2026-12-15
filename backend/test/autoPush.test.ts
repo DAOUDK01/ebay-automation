@@ -1,5 +1,6 @@
 /** Stopping automatic pushes: Pause, Review mode and cancel, through the real routes. Fake eBay + Claude. */
 process.env.JWT_SECRET = "test-secret";
+process.env.ALLOW_REGISTRATION = "true";
 process.env.ENCRYPTION_KEY = "test-key";
 
 import assert from "node:assert/strict";

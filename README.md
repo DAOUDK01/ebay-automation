@@ -66,6 +66,8 @@ On localhost, eBay redirects to a URL that won't load. In that case, copy the ad
 npm run dev        # starts the API (:4100), the worker and the web app (:3100)
 ```
 
+**Sign-up closes after the first account**, because every account uses your Claude key. To add someone, set `ALLOW_REGISTRATION=true` in `backend/.env`, restart the API, let them register, then turn it off again. Create your own account as soon as the site is online.
+
 Open http://localhost:3100, create an account, and click **Connect eBay account**. Then on the store's Overview tab:
 
 1. Click **Sync listings**.
@@ -76,6 +78,20 @@ Open http://localhost:3100, create an account, and click **Connect eBay account*
 Once you trust the results, switch on the **Automatic runner**. Switch to **auto mode** in Settings only after several good batches.
 
 **Demo data (local only):** to explore the UI without connecting eBay, run `npm --prefix backend run seed:demo`. It creates a demo store with listings and a batch to review, and prints the demo login.
+
+## Master Inventory
+
+**Master Inventory** in the sidebar answers a customer's question about a part number in one search, across every connected eBay account and every vendor:
+
+- **Availability:** quantity on our live eBay listings, plus each vendor's stock, cost and lead time.
+- **Compatibility:** the vehicles in our listings' eBay fitment tables and the vendors' fitment text. Add the customer's vehicle to get a fits / probably / not listed answer.
+- **Matching:** dashes and spaces don't matter. Interchange numbers on listings, on vendor rows or from research find the same part under other numbers.
+- **Research** (for numbers we don't have data on): reads up to 8 other eBay listings of the number and asks Claude what the part is, its interchange numbers and fitment. Each fact is labeled with its source. Results are cached for 30 days, and spending is capped by `MASTER_CLAUDE_BUDGET_USD` (per user per month).
+- **Copy answer for customer:** stock and fitment in a few sentences, ready to paste.
+
+**eBay listings** are indexed by the background account sync. Stock comes from the Inventory module. Part numbers and fitment come from reading each listing in full, `CATALOG_DETAILS_PER_RUN` listings per account per sync (default 40, to stay inside eBay's daily call limit). Listings the optimizer already read are filled in for free.
+
+**Vendors:** upload a CSV or Excel (.xlsx) file, or link one (a Google Sheet shared as "Anyone with the link" also works). The app finds the header row, guesses the columns (or Claude maps them), and saves the mapping so the next file maps itself. A linked sheet can be re-imported on a schedule. Code lives in `backend/src/master/` and `frontend/src/app/inventory/`.
 
 ## Adding a feature to the sidebar
 

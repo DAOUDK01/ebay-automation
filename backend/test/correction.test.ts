@@ -1,5 +1,6 @@
 /** Corrections of live listings an earlier push misdescribed: real MongoDB + routes, fake eBay, no Claude. */
 process.env.JWT_SECRET = "test-secret";
+process.env.ALLOW_REGISTRATION = "true";
 process.env.ENCRYPTION_KEY = "test-key";
 
 import assert from "node:assert/strict";
