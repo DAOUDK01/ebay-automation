@@ -91,7 +91,18 @@ Once you trust the results, switch on the **Automatic runner**. Switch to **auto
 
 **eBay listings** are indexed by the background account sync. Stock comes from the Inventory module. Part numbers and fitment come from reading each listing in full, `CATALOG_DETAILS_PER_RUN` listings per account per sync (default 40, to stay inside eBay's daily call limit). Listings the optimizer already read are filled in for free.
 
-**Vendors:** upload a CSV or Excel (.xlsx) file, or link one (a Google Sheet shared as "Anyone with the link" also works). The app finds the header row, guesses the columns (or Claude maps them), and saves the mapping so the next file maps itself. A linked sheet can be re-imported on a schedule. Code lives in `backend/src/master/` and `frontend/src/app/inventory/`.
+**Vendors:** each vendor can have several **sheets** (one per file or link, e.g. one per warehouse). Upload CSV or Excel (.xlsx) files, several at once, or link one (a Google Sheet shared as "Anyone with the link" also works). The app finds the header row, guesses the columns (or Claude maps them), and saves the mapping per sheet, so the next file in the same layout maps itself. "Upload new version" on a sheet replaces only that sheet's parts. A linked sheet can be re-imported on a schedule. Code lives in `backend/src/master/` and `frontend/src/app/inventory/`.
+
+## Leads (WhatsApp via WATI)
+
+**Leads** in the sidebar turns WhatsApp part requests into a checked to-do list:
+
+- **Intake:** WATI posts every customer message to the webhook address shown under Leads > WATI & team (add it in WATI for the "Message Received" event). The address contains a secret key, because WATI doesn't sign webhooks. Leads can also be added by hand.
+- **Part numbers:** read from the message (dashes, mixed letters/digits, long numbers), plus the vehicle ("2017 Honda Civic"). Messages without a recognizable number go to Claude (from the Master Inventory budget); numbers Claude returns that aren't in the message are dropped.
+- **Stock check:** every number is searched in Master Inventory. Green = on our eBay listings, yellow = only a vendor has it, red = nobody. Red leads are moved to "Sourcing" and assigned to the procurement person chosen in settings.
+- **Working a lead:** status (New, Sourcing, Quoted, Won, Lost), assignee, notes, editable part numbers and vehicle (checked again on change), and a suggested reply. With WATI's API endpoint and token saved, replies are sent from the app (WhatsApp allows this within 24 hours of the customer's last message).
+
+A customer's messages join their open lead for 7 days; after that, or once it's Won/Lost, a new message starts a new lead. Code lives in `backend/src/leads/` and `frontend/src/app/leads/`.
 
 ## Adding a feature to the sidebar
 

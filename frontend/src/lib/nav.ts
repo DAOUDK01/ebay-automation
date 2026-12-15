@@ -8,6 +8,7 @@ import {
   Boxes,
   CopyX,
   History,
+  Inbox,
   LayoutDashboard,
   MessageSquare,
   Megaphone,
@@ -91,6 +92,7 @@ export const STORE_NAV: NavSection[] = [
 export const GLOBAL_NAV: NavItem[] = [
   { label: "All stores", icon: Store, path: "/stores" },
   { label: "Master Inventory", icon: Warehouse, path: "/inventory", description: "Stock and fitment across all accounts and vendors" },
+  { label: "Leads", icon: Inbox, path: "/leads", description: "WhatsApp part requests, checked against our stock" },
 ];
 
 export const storeHref = (storeId: string, path: string) => `/stores/${storeId}${path ? `/${path}` : ""}`;
