@@ -8,20 +8,46 @@
 
 body {
   @apply bg-slate-50 text-slate-900 antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+
+@layer base {
+  ::selection {
+    @apply bg-brand-100 text-brand-900;
+  }
+  /* visible keyboard focus for plain links/buttons that don't style their own */
+  a:focus-visible,
+  button:focus-visible,
+  summary:focus-visible {
+    @apply outline-none ring-2 ring-brand-500 ring-offset-1;
+  }
 }
 
 @layer components {
   .input {
-    @apply w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm outline-none transition
-      focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:bg-slate-100;
+    @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm outline-none transition
+      placeholder:text-slate-400 hover:border-slate-400
+      focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20
+      disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500;
   }
   .label {
-    @apply mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500;
+    @apply mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500;
   }
   .table-th {
-    @apply px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500;
+    @apply whitespace-nowrap bg-slate-50/80 px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500;
   }
   .table-td {
-    @apply px-3 py-2 align-top text-sm;
+    @apply px-4 py-3 align-top text-sm text-slate-700;
+  }
+  /* right-aligned numeric cells: add next to .table-th / .table-td */
+  .num {
+    @apply text-right tabular-nums;
+  }
+  /* applied by <Table>: dividers + hover for body rows */
+  .data-table thead {
+    @apply border-b border-slate-200;
+  }
+  .data-table tbody tr {
+    @apply border-b border-slate-100 transition-colors last:border-0 hover:bg-slate-50/70;
   }
 }

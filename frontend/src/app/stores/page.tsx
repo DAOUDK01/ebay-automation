@@ -1,12 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Store as StoreIcon } from "lucide-react";
+import { ArrowUpRight, ClipboardPaste, Plus, Store as StoreIcon } from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { AppShell } from "@/components/AppShell";
 import { toast } from "@/components/toast";
-import { Alert, Badge, Button, Card, Empty, Spinner } from "@/components/ui";
+import { Alert, Badge, Button, Card, Empty, PageHeader, Skeleton } from "@/components/ui";
 import { api, fetcher, money, timeAgo } from "@/lib/api";
 import type { Counts, Store } from "@/lib/types";
 
@@ -94,30 +94,29 @@ function StoresInner() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
-            <StoreIcon className="h-5 w-5" />
-          </span>
-          <div>
-            <h1 className="text-xl font-semibold text-slate-900">Your eBay stores</h1>
-            <p className="text-sm text-slate-500">All your eBay accounts in one place. Pick one to manage its orders, listings, messages and money.</p>
-          </div>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => setShowPaste((v) => !v)}>
-            Paste eBay code
-          </Button>
-          <Button onClick={connect} loading={connecting}>
-            Connect eBay account
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        className="mb-0"
+        icon={StoreIcon}
+        title="Your eBay stores"
+        description="All your eBay accounts in one place. Pick one to manage its orders, listings, messages and money."
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setShowPaste((v) => !v)}>
+              <ClipboardPaste className="h-4 w-4" />
+              Paste eBay code
+            </Button>
+            <Button onClick={connect} loading={connecting}>
+              {!connecting && <Plus className="h-4 w-4" />}
+              Connect eBay account
+            </Button>
+          </>
+        }
+      />
 
       {ebayError && <Alert>eBay connection failed: {ebayError}</Alert>}
 
       {showPaste && (
-        <Card title="Manual connection">
+        <Card title="Manual connection" icon={ClipboardPaste}>
           <p className="mb-3 text-sm text-slate-600">
             If eBay redirected you to a page that didn&apos;t load (common on localhost), copy the full address from the browser
             bar - it contains <code className="rounded bg-slate-100 px-1">?code=...</code> - and paste it here.
@@ -132,21 +131,47 @@ function StoresInner() {
       )}
 
       {isLoading ? (
-        <div className="flex justify-center py-20 text-slate-400">
-          <Spinner />
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-busy>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <Skeleton className="h-4 w-40" />
+              <Skeleton className="mt-2 h-3 w-28" />
+              <div className="mt-5 grid grid-cols-3 gap-3">
+                <Skeleton className="h-9" />
+                <Skeleton className="h-9" />
+                <Skeleton className="h-9" />
+              </div>
+              <Skeleton className="mt-3 h-12 w-full rounded-lg" />
+            </div>
+          ))}
         </div>
       ) : !data?.stores.length ? (
-        <Empty title="No eBay accounts connected yet">Click “Connect eBay account” and sign in to eBay to grant access.</Empty>
+        <Empty
+          icon={StoreIcon}
+          title="No eBay accounts connected yet"
+          action={
+            <Button onClick={connect} loading={connecting}>
+              Connect eBay account
+            </Button>
+          }
+        >
+          Click “Connect eBay account” and sign in to eBay to grant access.
+        </Empty>
       ) : (
         <>
         {data.stores.length > 1 && (
-          <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-5">
-            {KPIS.map((k) => (
-              <div key={k.key}>
-                <div className="text-xs uppercase tracking-wide text-slate-500">All accounts · {k.label}</div>
-                <div className="text-xl font-semibold text-slate-900">{kpiValue(totals(data.stores), k)}</div>
-              </div>
-            ))}
+          <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-100 px-5 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              All accounts
+            </div>
+            <div className="grid grid-cols-2 divide-slate-100 sm:grid-cols-5 sm:divide-x">
+              {KPIS.map((k) => (
+                <div key={k.key} className="px-5 py-3.5">
+                  <div className="text-xs font-medium capitalize text-slate-500">{k.label}</div>
+                  <div className="mt-0.5 text-xl font-semibold tabular-nums tracking-tight text-slate-900">{kpiValue(totals(data.stores), k)}</div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -154,38 +179,46 @@ function StoresInner() {
             <Link
               key={s.id}
               href={`/stores/${s.id}`}
-              className="group rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-brand-500 hover:shadow"
+              className="group flex flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-px hover:border-brand-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             >
               <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-semibold group-hover:text-brand-700">{s.name}</div>
-                  <div className="text-xs text-slate-500">
-                    {s.ebayUserId} · {s.marketplaceId}
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-sm font-semibold text-brand-700 ring-1 ring-inset ring-brand-100">
+                    {s.name.slice(0, 1).toUpperCase()}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1 truncate font-semibold text-slate-900 group-hover:text-brand-700">
+                      <span className="truncate">{s.name}</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-300 transition group-hover:text-brand-500" />
+                    </div>
+                    <div className="truncate text-xs text-slate-500">
+                      {s.ebayUserId} · {s.marketplaceId}
+                    </div>
                   </div>
                 </div>
                 {s.runner.enabled ? <Badge color="green">running</Badge> : <Badge>paused</Badge>}
               </div>
-              <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+              <div className="mt-5 grid grid-cols-3 gap-2 text-center">
                 <div>
-                  <div className="text-lg font-semibold">{s.stats?.activeListings ?? 0}</div>
+                  <div className="text-lg font-semibold tabular-nums text-slate-900">{s.stats?.activeListings ?? 0}</div>
                   <div className="text-xs text-slate-500">listings</div>
                 </div>
                 <div>
-                  <div className="text-lg font-semibold">{s.stats?.processedListings ?? 0}</div>
+                  <div className="text-lg font-semibold tabular-nums text-slate-900">{s.stats?.processedListings ?? 0}</div>
                   <div className="text-xs text-slate-500">optimized</div>
                 </div>
                 <div>
-                  <div className="text-lg font-semibold">{s.stats?.pendingReview ?? 0}</div>
+                  <div className="text-lg font-semibold tabular-nums text-slate-900">{s.stats?.pendingReview ?? 0}</div>
                   <div className="text-xs text-slate-500">to review</div>
                 </div>
               </div>
-              <div className="mt-3 grid grid-cols-5 gap-1 rounded-lg bg-slate-50 p-2 text-center">
+              <div className="mt-4 grid grid-cols-5 gap-1 rounded-lg bg-slate-50 p-2 text-center ring-1 ring-inset ring-slate-100">
                 {KPIS.map((k) => {
                   const v = s.counts?.[k.key];
                   const hot = k.alert && typeof v === "number" && v > 0;
                   return (
                     <div key={k.key}>
-                      <div className={hot ? "text-sm font-semibold text-rose-600" : "text-sm font-semibold text-slate-800"}>{kpiValue(s.counts, k)}</div>
+                      <div className={hot ? "text-sm font-semibold tabular-nums text-rose-600" : "text-sm font-semibold tabular-nums text-slate-800"}>{kpiValue(s.counts, k)}</div>
                       <div className="text-[10px] text-slate-500">{k.label}</div>
                     </div>
                   );
@@ -198,8 +231,10 @@ function StoresInner() {
                   <div className="mt-2 text-xs text-amber-700">Reconnect needed for {s.missingFeatures.join(", ")}</div>
                 )
               )}
-              <div className="mt-4 flex justify-between text-xs text-slate-500">
-                <span>Mode: {s.settings.mode}</span>
+              <div className="mt-4 flex justify-between border-t border-slate-100 pt-3 text-xs text-slate-500">
+                <span>
+                  Mode: <span className="font-medium capitalize text-slate-700">{s.settings.mode}</span>
+                </span>
                 <span>
                   {money(s.stats?.monthSpendUsd)} / {money(s.settings.claude.monthlyBudgetUsd)} this month
                 </span>

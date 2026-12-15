@@ -7,7 +7,7 @@ import useSWR from "swr";
 import { AppShell } from "@/components/AppShell";
 import { ReconnectBanner } from "@/components/ReconnectBanner";
 import { StoreCtx, type StoreDetail } from "@/components/StoreContext";
-import { Alert, Badge, Spinner } from "@/components/ui";
+import { Alert, Badge, PageHeader, Skeleton, SkeletonStats } from "@/components/ui";
 import { fetcher } from "@/lib/api";
 import { findNavItem, storeHref } from "@/lib/nav";
 
@@ -22,7 +22,7 @@ export default function StoreLayout({ children }: { children: ReactNode }) {
 
   const header = (
     <nav className="flex min-w-0 items-center gap-1.5 text-sm">
-      <Link href={`/stores/${id}`} className="truncate font-medium text-slate-500 hover:text-slate-800">
+      <Link href={`/stores/${id}`} className="truncate rounded font-medium text-slate-500 transition-colors hover:text-slate-900">
         {data?.store.name ?? "Store"}
       </Link>
       {page && (
@@ -53,8 +53,16 @@ export default function StoreLayout({ children }: { children: ReactNode }) {
       {error ? (
         <Alert>{error.message}</Alert>
       ) : !data ? (
-        <div className="flex justify-center py-20 text-slate-400">
-          <Spinner />
+        <div aria-busy>
+          <div className="mb-6 flex items-start gap-3">
+            <Skeleton className="h-10 w-10 rounded-xl" />
+            <div className="space-y-2 pt-0.5">
+              <Skeleton className="h-5 w-48" />
+              <Skeleton className="h-3.5 w-72" />
+            </div>
+          </div>
+          <SkeletonStats />
+          <Skeleton className="mt-6 h-64 w-full rounded-xl" />
         </div>
       ) : (
         <StoreCtx.Provider value={{ data, mutate }}>
@@ -64,21 +72,13 @@ export default function StoreLayout({ children }: { children: ReactNode }) {
             ebayUserId={data.store.ebayUserId}
           />
           {page && isSectionRoot && (
-            <div className="mb-6 flex items-start gap-3">
-              {PageIcon && (
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
-                  <PageIcon className="h-5 w-5" />
-                </span>
-              )}
-              <div className="min-w-0">
-                <h1 className="text-xl font-semibold text-slate-900">{page.path === "" ? data.store.name : page.label}</h1>
-                <p className="text-sm text-slate-500">
-                  {page.path === ""
-                    ? `${data.store.ebayUserId} · ${data.store.marketplaceId}`
-                    : page.description ?? `${data.store.name} settings`}
-                </p>
-              </div>
-            </div>
+            <PageHeader
+              icon={PageIcon}
+              title={page.path === "" ? data.store.name : page.label}
+              description={
+                page.path === "" ? `${data.store.ebayUserId} · ${data.store.marketplaceId}` : page.description ?? `${data.store.name} settings`
+              }
+            />
           )}
           {children}
         </StoreCtx.Provider>

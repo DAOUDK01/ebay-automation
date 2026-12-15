@@ -6,7 +6,8 @@ import useSWR, { useSWRConfig } from "swr";
 import { EndListingDialog } from "@/components/inventory/EndListingDialog";
 import { InventoryTable, toChange, type Edits } from "@/components/inventory/InventoryTable";
 import { toast } from "@/components/toast";
-import { Alert, Button, Card, cx, Empty, Pagination, Spinner } from "@/components/ui";
+import { Boxes, PackageX, Search } from "lucide-react";
+import { Alert, Button, Card, cx, Empty, Pagination, SkeletonTable } from "@/components/ui";
 import { api, fetcher, money } from "@/lib/api";
 import { INVENTORY_TABS, type InventoryItem, type InventoryPage, type InventoryTab, type ReviseResult, type StockChange } from "@/lib/inventory";
 
@@ -105,11 +106,12 @@ export default function InventoryPageView() {
       {error && <Alert>{error.message}</Alert>}
       <Card
         title="Inventory"
+        icon={Boxes}
         actions={
           <>
             <span className="text-xs text-slate-500">Low stock at</span>
             <input
-              className="input w-16 py-1"
+              className="input h-8 w-16 py-1 text-right tabular-nums"
               type="number"
               min="0"
               aria-label="Low stock threshold"
@@ -133,13 +135,13 @@ export default function InventoryPageView() {
                 type="button"
                 onClick={() => (setTab(t.key), setSearch(""), setQ(""), setPage(1))}
                 className={cx(
-                  "whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition",
-                  tab === t.key && !search ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:text-slate-800",
+                  "whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors",
+                  tab === t.key && !search ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800",
                 )}
               >
                 {t.label}
                 {data && (
-                  <span className={cx("ml-1.5 rounded-full px-1.5 text-xs", t.key === "out" && data.tabs.out ? "bg-rose-100 text-rose-700" : "bg-slate-100 text-slate-600")}>
+                  <span className={cx("ml-1.5 rounded-full px-1.5 py-0.5 text-xs tabular-nums", t.key === "out" && data.tabs.out ? "bg-rose-100 text-rose-700" : "bg-slate-100 text-slate-600")}>
                     {data.tabs[t.key]}
                   </span>
                 )}
@@ -154,7 +156,10 @@ export default function InventoryPageView() {
               setSearch(q.trim());
             }}
           >
-            <input className="input w-60 py-1.5" placeholder="Search SKU, title or item ID" value={q} onChange={(e) => setQ(e.target.value)} />
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input className="input h-8 w-60 py-1.5 pl-8" placeholder="Search SKU, title or item ID" value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
             <Button type="submit" size="sm" variant="secondary">
               Search
             </Button>
@@ -171,11 +176,9 @@ export default function InventoryPageView() {
         )}
 
         {!data ? (
-          <div className="flex justify-center py-16 text-slate-400">
-            <Spinner />
-          </div>
+          <SkeletonTable rows={8} cols={6} />
         ) : !data.total ? (
-          <Empty title={search ? "Nothing matches" : tab === "out" ? "Nothing is out of stock" : tab === "low" ? "No low stock" : "No listings here"}>
+          <Empty icon={search ? Search : tab === "out" ? PackageX : Boxes} title={search ? "Nothing matches" : tab === "out" ? "Nothing is out of stock" : tab === "low" ? "No low stock" : "No listings here"}>
             {search ? "Try another SKU or word from the title." : "Stock levels refresh with the account sync."}
           </Empty>
         ) : (
@@ -196,7 +199,7 @@ export default function InventoryPageView() {
       </Card>
 
       {changes.length > 0 && (
-        <div className="sticky bottom-4 z-30 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3 shadow-lg">
+        <div className="sticky bottom-4 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/95 px-5 py-3 shadow-lg backdrop-blur">
           <span className="text-sm text-amber-900">
             {changes.length} unsaved change{changes.length === 1 ? "" : "s"} — sent to eBay 4 listings per call
           </span>

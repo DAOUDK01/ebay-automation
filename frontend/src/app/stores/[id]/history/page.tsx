@@ -3,7 +3,8 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
 import { ProposalCard } from "@/components/ProposalCard";
-import { Empty, Pagination, Spinner, cx } from "@/components/ui";
+import { History } from "lucide-react";
+import { Empty, Pagination, Skeleton, cx } from "@/components/ui";
 import { fetcher } from "@/lib/api";
 import type { Paged, Proposal } from "@/lib/types";
 
@@ -22,14 +23,14 @@ export default function HistoryPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
+      <div className="inline-flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
         {VIEWS.map((v) => (
           <button
             key={v.key}
             onClick={() => (setView(v.key), setPage(1))}
             className={cx(
-              "rounded-full px-3 py-1 text-sm",
-              view === v.key ? "bg-brand-600 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50",
+              "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+              view === v.key ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200" : "text-slate-500 hover:text-slate-800",
             )}
           >
             {v.label}
@@ -37,11 +38,13 @@ export default function HistoryPage() {
         ))}
       </div>
       {!data ? (
-        <div className="flex justify-center py-16 text-slate-400">
-          <Spinner />
+        <div className="space-y-4" aria-busy>
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-36 w-full rounded-xl" />
+          ))}
         </div>
       ) : !data.total ? (
-        <Empty title="No changes yet">Changes appear here once they are pushed to eBay. Every pushed change can be reverted.</Empty>
+        <Empty icon={History} title="No changes yet">Changes appear here once they are pushed to eBay. Every pushed change can be reverted.</Empty>
       ) : (
         <>
           <div className="space-y-4">

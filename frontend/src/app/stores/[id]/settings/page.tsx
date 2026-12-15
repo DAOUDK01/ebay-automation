@@ -1,5 +1,6 @@
 "use client";
 import { confirmDialog } from "@/components/confirm";
+import { AlertTriangle, CalendarClock, Settings2, Sparkles, SlidersHorizontal, Truck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import useSWR from "swr";
@@ -176,7 +177,7 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-6 pb-24">
-      <Card title="General">
+      <Card title="General" icon={Settings2}>
         <div className="grid gap-4 md:grid-cols-3">
           <Field label="Store name">
             <input className="input" value={name} onChange={(e) => (setName(e.target.value), setDirty(true))} />
@@ -201,7 +202,7 @@ export default function SettingsPage() {
         )}
       </Card>
 
-      <Card title="Schedule & pacing">
+      <Card title="Schedule & pacing" icon={CalendarClock}>
         <div className="grid gap-4 md:grid-cols-4">
           <Field label="Listings per batch">
             <Num value={s.batchSize} min={1} onChange={(v) => up("batchSize", v)} />
@@ -245,7 +246,7 @@ export default function SettingsPage() {
         </div>
       </Card>
 
-      <Card title="Claude">
+      <Card title="Claude" icon={Sparkles}>
         <div className="grid gap-4 md:grid-cols-4">
           <Field label="Model">
             <select
@@ -287,7 +288,7 @@ export default function SettingsPage() {
         </div>
       </Card>
 
-      <Card title="What the optimizer may change">
+      <Card title="What the optimizer may change" icon={SlidersHorizontal}>
         <div className="space-y-6">
           <div>
             <Toggle checked={s.modules.title.enabled} onChange={(v) => up("modules.title.enabled", v)} label={<b>Titles</b>} />
@@ -433,7 +434,7 @@ export default function SettingsPage() {
         </div>
       </Card>
 
-      <Card title="Shipping weight & policies">
+      <Card title="Shipping weight & policies" icon={Truck}>
         <div className="space-y-4">
           <Toggle
             checked={s.modules.shipping.enabled}
@@ -489,8 +490,8 @@ export default function SettingsPage() {
         onChange={(k, v) => up(`accountSync.${k}`, v)}
       />
 
-      <Card title="Danger zone">
-        <div className="mb-4 flex items-center justify-between gap-4 border-b border-slate-100 pb-4">
+      <Card title="Danger zone" icon={AlertTriangle} className="border-rose-200">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 sm:flex-nowrap">
           <p className="text-sm text-slate-600">
             <b>Start over:</b> delete all synced listings, batches, suggestions and history for this store. The eBay connection and these
             settings stay, and the runner is paused. Nothing on eBay changes. Run a sync afterwards to start fresh.
@@ -499,7 +500,7 @@ export default function SettingsPage() {
             Clear synced data
           </Button>
         </div>
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 sm:flex-nowrap">
           <p className="text-sm text-slate-600">Remove this eBay account and all of its data from the app. Your eBay listings are not affected.</p>
           <Button variant="danger" onClick={disconnect}>
             Disconnect store
@@ -507,9 +508,14 @@ export default function SettingsPage() {
         </div>
       </Card>
 
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-end gap-3 px-4 py-3">
-          {dirty && <span className="text-sm text-amber-700">Unsaved changes</span>}
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/90 shadow-[0_-4px_16px_-8px_rgba(15,23,42,0.12)] backdrop-blur-md lg:left-[var(--sidebar-w)]">
+        <div className="mx-auto flex max-w-[1400px] items-center justify-end gap-3 px-4 py-3 sm:px-6 lg:px-8">
+          {dirty && (
+            <span className="mr-auto inline-flex items-center gap-2 text-sm font-medium text-amber-700">
+              <span className="h-2 w-2 rounded-full bg-amber-500" />
+              Unsaved changes
+            </span>
+          )}
           <Button
             variant="secondary"
             disabled={!dirty}

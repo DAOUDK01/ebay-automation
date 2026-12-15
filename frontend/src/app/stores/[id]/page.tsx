@@ -4,12 +4,15 @@ import {
   Boxes,
   CheckCircle2,
   CopyX,
+  Inbox,
   MessageSquare,
+  PackageCheck,
   RefreshCw,
   ShoppingCart,
   Star,
   Truck,
   Undo2,
+  Wallet,
   WandSparkles,
   type LucideIcon,
 } from "lucide-react";
@@ -49,18 +52,21 @@ function Attention({
 }) {
   const colors = { amber: "bg-amber-50 text-amber-700", rose: "bg-rose-50 text-rose-700", brand: "bg-brand-50 text-brand-700" }[tone];
   return (
-    <Link href={href} className="group flex min-w-0 items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-brand-400 hover:shadow">
+    <Link
+      href={href}
+      className="group flex min-w-0 items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-px hover:border-brand-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+    >
       <span className={cx("flex h-10 w-10 shrink-0 items-center justify-center rounded-lg", colors)}>
         <Icon className="h-5 w-5" />
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
-          <span className="text-xl font-semibold text-slate-900">{count.toLocaleString()}</span>
+          <span className="text-xl font-semibold tabular-nums tracking-tight text-slate-900">{count.toLocaleString()}</span>
           <span className="truncate text-sm font-medium text-slate-700">{label}</span>
         </div>
         <div className="truncate text-xs text-slate-500">{detail}</div>
       </div>
-      <ArrowRight className="h-4 w-4 shrink-0 text-slate-300 transition group-hover:text-brand-600" />
+      <ArrowRight className="h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-brand-600" />
     </Link>
   );
 }
@@ -69,11 +75,20 @@ function Section({ title, children, action }: { title: string; children: ReactNo
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">{title}</h2>
+        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{title}</h2>
         {action}
       </div>
       {children}
     </section>
+  );
+}
+
+function CardLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Link href={href} className="group inline-flex items-center gap-1 rounded text-xs font-medium text-brand-600 hover:text-brand-700">
+      {children}
+      <ArrowRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+    </Link>
   );
 }
 
@@ -175,8 +190,11 @@ function Dashboard() {
             ))}
           </div>
         ) : (
-          <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            <CheckCircle2 className="h-5 w-5" /> All caught up - nothing waiting on you right now.
+          <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3.5 text-sm text-emerald-800">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-600">
+              <CheckCircle2 className="h-4 w-4" />
+            </span>
+            All caught up - nothing waiting on you right now.
           </div>
         )}
       </Section>
@@ -199,7 +217,7 @@ function Dashboard() {
             </Card>
           )}
         </div>
-        <Card title="Money" className="min-w-0" actions={<Link className="text-xs text-brand-600" href={`/stores/${id}/finances`}>Finances</Link>}>
+        <Card title="Money" icon={Wallet} className="min-w-0" actions={<CardLink href={`/stores/${id}/finances`}>Finances</CardLink>}>
           {funds.data?.funds ? (
             <dl className="space-y-2 text-sm">
               {(
@@ -209,7 +227,7 @@ function Dashboard() {
                   ["On hold", funds.data.funds.fundsOnHold],
                 ] as const
               ).map(([k, v]) => (
-                <div key={k} className="flex justify-between">
+                <div key={k} className="flex justify-between py-0.5">
                   <dt className="text-slate-500">{k}</dt>
                   <dd className="font-medium tabular-nums">{money(v, funds.data!.funds!.currency)}</dd>
                 </div>
@@ -228,18 +246,18 @@ function Dashboard() {
 
       {/* ---------------- ship next + messages */}
       <div className="grid gap-6 xl:grid-cols-2">
-        <Card title="Ship next" className="min-w-0" actions={<Link className="text-xs text-brand-600" href={`/stores/${id}/shipping`}>Shipping queue</Link>}>
+        <Card title="Ship next" icon={PackageCheck} className="min-w-0" actions={<CardLink href={`/stores/${id}/shipping`}>Shipping queue</CardLink>}>
           {toShip.data?.items.length ? (
             <ul className="divide-y divide-slate-100">
               {toShip.data.items.map((o) => {
                 const overdue = o.shipByDate && new Date(o.shipByDate) < new Date();
                 return (
-                  <li key={o.orderId} className="flex items-center gap-3 py-2 text-sm">
+                  <li key={o.orderId} className="flex items-center gap-3 py-2.5 text-sm">
                     {o.lineItems[0]?.image ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={o.lineItems[0].image} alt="" className="h-9 w-9 shrink-0 rounded border border-slate-200 object-cover" />
+                      <img src={o.lineItems[0].image} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 object-cover" />
                     ) : (
-                      <ShoppingCart className="h-9 w-9 shrink-0 rounded bg-slate-100 p-2 text-slate-400" />
+                      <ShoppingCart className="h-10 w-10 shrink-0 rounded-lg bg-slate-100 p-2.5 text-slate-400" />
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium text-slate-800">{o.lineItems[0]?.title ?? o.orderId}</div>
@@ -253,15 +271,15 @@ function Dashboard() {
               })}
             </ul>
           ) : (
-            <p className="text-sm text-slate-500">{toShip.error ? "Orders aren't available for this account yet." : "Nothing waiting to ship."}</p>
+            <p className="py-6 text-center text-sm text-slate-500">{toShip.error ? "Orders aren't available for this account yet." : "Nothing waiting to ship."}</p>
           )}
         </Card>
-        <Card title="Unread messages" className="min-w-0" actions={<Link className="text-xs text-brand-600" href={`/stores/${id}/messages`}>Inbox</Link>}>
+        <Card title="Unread messages" icon={Inbox} className="min-w-0" actions={<CardLink href={`/stores/${id}/messages`}>Inbox</CardLink>}>
           {unread.data?.items.length ? (
             <ul className="divide-y divide-slate-100">
               {unread.data.items.map((t) => (
-                <li key={t.id} className="py-2 text-sm">
-                  <Link href={`/stores/${id}/messages?thread=${t.id}`} className="block hover:bg-slate-50">
+                <li key={t.id} className="text-sm">
+                  <Link href={`/stores/${id}/messages?thread=${t.id}`} className="-mx-2 block rounded-lg px-2 py-2.5 transition-colors hover:bg-slate-50">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="font-medium text-slate-800">{t.buyer}</span>
                       <span className="shrink-0 text-xs text-slate-400">{timeAgo(t.lastAt)}</span>
@@ -273,13 +291,13 @@ function Dashboard() {
               ))}
             </ul>
           ) : (
-            <p className="text-sm text-slate-500">{unread.error ? "Messages aren't available yet." : "No unread messages."}</p>
+            <p className="py-6 text-center text-sm text-slate-500">{unread.error ? "Messages aren't available yet." : "No unread messages."}</p>
           )}
         </Card>
       </div>
 
       {/* ---------------- listing optimizer */}
-      <Section title="Listing optimizer" action={<Link className="text-xs text-brand-600" href={`/stores/${id}/batches`}>Review & batches</Link>}>
+      <Section title="Listing optimizer" action={<CardLink href={`/stores/${id}/batches`}>Review & batches</CardLink>}>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Kpi label="Active listings" value={st.activeListings.toLocaleString()} hint={`listings synced ${timeAgo(store.lastSyncAt)}`} />
           <Kpi
@@ -293,8 +311,8 @@ function Dashboard() {
             value={money(st.monthSpendUsd)}
             hint={
               <div>
-                <div className="mt-1 h-1.5 w-full rounded bg-slate-100">
-                  <div className={cx("h-1.5 rounded", budgetPct > 90 ? "bg-rose-500" : "bg-brand-500")} style={{ width: `${budgetPct}%` }} />
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div className={cx("h-1.5 rounded-full transition-all", budgetPct > 90 ? "bg-rose-500" : "bg-brand-500")} style={{ width: `${budgetPct}%` }} />
                 </div>
                 <div className="mt-1">of {money(s.claude.monthlyBudgetUsd)} budget</div>
               </div>
@@ -328,31 +346,31 @@ function Dashboard() {
             </div>
           </div>
           {activeJob && (
-            <div className="mt-4 flex items-center justify-between rounded-md bg-sky-50 px-3 py-2 text-sm text-sky-800">
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-sm text-sky-800">
               <span>
                 <StatusBadge status={activeJob.status} /> {activeJob.type.replace("_", " ")} job{" "}
                 {activeJob.status === "running" ? `started ${timeAgo(activeJob.startedAt)}` : "waiting for the worker"}
                 {activeJob.status === "running" && queuedJobs > 0 && <span className="text-sky-700"> · {queuedJobs} more queued</span>}
               </span>
-              <button className="text-xs underline" onClick={() => act("cancel", () => api(`/stores/${id}/jobs/${activeJob._id}/cancel`, { method: "POST" }), "Cancelled")}>
+              <button className="shrink-0 rounded text-xs font-medium underline hover:text-sky-950" onClick={() => act("cancel", () => api(`/stores/${id}/jobs/${activeJob._id}/cancel`, { method: "POST" }), "Cancelled")}>
                 cancel
               </button>
             </div>
           )}
           {!!batches.length && (
             <div className="mt-4 border-t border-slate-100 pt-3">
-              <div className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500">Recent batches</div>
+              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Recent batches</div>
               <ul className="divide-y divide-slate-100 text-sm">
                 {batches.slice(0, 3).map((b) => (
                   <li key={b._id} className="flex flex-wrap items-center gap-3 py-1.5">
-                    <Link className="font-medium text-brand-700" href={`/stores/${id}/batches/${b._id}`}>
+                    <Link className="font-medium text-brand-700 hover:underline" href={`/stores/${id}/batches/${b._id}`}>
                       #{b.number}
                     </Link>
                     <StatusBadge status={b.status} />
                     <span className="text-slate-600">
                       {b.counts.processed}/{b.counts.total} done · {b.counts.proposed} to review · {b.counts.pushed} pushed
                     </span>
-                    <span className="ml-auto text-slate-400">{timeAgo(b.startedAt)}</span>
+                    <span className="ml-auto text-xs text-slate-400">{timeAgo(b.startedAt)}</span>
                   </li>
                 ))}
               </ul>
@@ -381,12 +399,19 @@ function Dashboard() {
         )}
         <div className="flex flex-wrap gap-2">
           {syncing.map((m) => (
-            <span key={m.key} className={cx("rounded-full border px-3 py-1 text-xs", m.error ? "border-rose-200 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-600")}>
+            <span
+              key={m.key}
+              className={cx(
+                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs",
+                m.error ? "border-rose-200 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-600 shadow-sm",
+              )}
+            >
+              <span className={cx("h-1.5 w-1.5 rounded-full", m.error ? "bg-rose-500" : m.lastSuccessAt ? "bg-emerald-500" : "bg-slate-300")} />
               {m.label} · {m.lastSuccessAt ? timeAgo(m.lastSuccessAt) : "not synced"}
             </span>
           ))}
         </div>
-        <button className="text-xs font-medium text-brand-600" onClick={() => setShowJobs((v) => !v)}>
+        <button className="rounded text-xs font-medium text-brand-600 hover:text-brand-700" onClick={() => setShowJobs((v) => !v)}>
           {showJobs ? "Hide worker jobs" : "Show worker jobs"}
         </button>
         {showJobs && (
@@ -394,6 +419,7 @@ function Dashboard() {
             {!jobs.length ? (
               <p className="text-sm text-slate-500">No jobs yet.</p>
             ) : (
+              <div className="-mx-5 overflow-x-auto px-1">
               <table className="w-full">
                 <tbody className="divide-y divide-slate-100">
                   {jobs.map((j) => (
@@ -405,11 +431,12 @@ function Dashboard() {
                       <td className="table-td max-w-xs truncate text-xs text-rose-600" title={j.error}>
                         {j.error}
                       </td>
-                      <td className="table-td text-right text-slate-500">{dateTime(j.createdAt)}</td>
+                      <td className="table-td whitespace-nowrap text-right text-slate-500">{dateTime(j.createdAt)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
             {!!usage.length && (
               <div className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">

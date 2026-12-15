@@ -5,7 +5,7 @@ import { AutoFeedbackCard } from "@/components/feedback/AutoFeedbackCard";
 import { AwaitingFeedback } from "@/components/feedback/AwaitingFeedback";
 import { FeedbackSummaryTiles } from "@/components/feedback/FeedbackSummaryTiles";
 import { FeedbackTable } from "@/components/feedback/FeedbackTable";
-import { Alert, Spinner } from "@/components/ui";
+import { Alert, Skeleton, SkeletonStats } from "@/components/ui";
 import { fetcher } from "@/lib/api";
 import type { FeedbackSummary } from "@/lib/feedback";
 
@@ -22,8 +22,12 @@ export default function FeedbackPage() {
   if (error) return <Alert>{error.message}</Alert>;
   if (!data)
     return (
-      <div className="flex justify-center py-16 text-slate-400">
-        <Spinner />
+      <div className="space-y-4" aria-busy>
+        <SkeletonStats />
+        <div className="grid gap-4 xl:grid-cols-3">
+          <Skeleton className="h-96 rounded-xl xl:col-span-2" />
+          <Skeleton className="h-96 rounded-xl" />
+        </div>
       </div>
     );
   return (

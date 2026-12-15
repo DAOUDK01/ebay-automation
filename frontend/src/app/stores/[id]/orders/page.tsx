@@ -1,5 +1,5 @@
 "use client";
-import { Printer, Upload } from "lucide-react";
+import { Printer, Search, ShoppingCart, Upload } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
@@ -7,7 +7,7 @@ import useSWR from "swr";
 import { OrderDrawer, OrderStatusBadge } from "@/components/orders/OrderDrawer";
 import { BulkTrackingDialog } from "@/components/orders/BulkTrackingDialog";
 import { TrackingDialog } from "@/components/orders/TrackingDialog";
-import { Button, Card, cx, Empty, Pagination, Spinner } from "@/components/ui";
+import { Button, Card, cx, Empty, Pagination, SkeletonTable } from "@/components/ui";
 import { fetcher, money, timeAgo } from "@/lib/api";
 import { itemsCount, ORDER_TABS, shipByLabel, type Order, type OrderFilter, type OrderList } from "@/lib/orders";
 
@@ -40,6 +40,7 @@ function OrdersPage() {
     <div className="space-y-4">
       <Card
         title="Orders"
+        icon={ShoppingCart}
         actions={
           <>
             {selected.length > 0 && (
@@ -55,18 +56,27 @@ function OrdersPage() {
           </>
         }
       >
-        <div className="-mx-5 -mt-5 mb-4 flex overflow-x-auto border-b border-slate-100 px-3">
+        <div className="-mx-5 -mt-5 mb-4 flex overflow-x-auto border-b border-slate-200 bg-slate-50/60 px-3">
           {ORDER_TABS.map((t) => (
             <button
               key={t.key}
               onClick={() => (setParam("tab", t.key), setPage(1), setSelected([]))}
               className={cx(
-                "whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition",
-                tab === t.key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:text-slate-800",
+                "-mb-px whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium transition-colors",
+                tab === t.key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800",
               )}
             >
               {t.label}
-              {data?.tabs && <span className="ml-1.5 rounded-full bg-slate-100 px-1.5 text-xs text-slate-600">{data.tabs[t.key]}</span>}
+              {data?.tabs && (
+                <span
+                  className={cx(
+                    "ml-1.5 rounded-full px-1.5 py-0.5 text-xs tabular-nums",
+                    tab === t.key ? "bg-brand-100 text-brand-700" : "bg-slate-200/70 text-slate-600",
+                  )}
+                >
+                  {data.tabs[t.key]}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -79,27 +89,28 @@ function OrdersPage() {
             setSearch(q);
           }}
         >
-          <input className="input max-w-sm" placeholder="Order #, buyer, item, SKU or tracking" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="relative w-full max-w-sm">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input className="input pl-9" placeholder="Order #, buyer, item, SKU or tracking" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
           <Button type="submit" variant="secondary">
             Search
           </Button>
         </form>
 
         {!data ? (
-          <div className="flex justify-center py-16 text-slate-400">
-            <Spinner />
-          </div>
+          <SkeletonTable rows={8} cols={6} />
         ) : !data.total ? (
-          <Empty title={search ? "No orders match" : tab === "awaiting" ? "Nothing to ship" : "No orders here"}>
+          <Empty icon={ShoppingCart} title={search ? "No orders match" : tab === "awaiting" ? "Nothing to ship" : "No orders here"}>
             {data.tabs.all ? "Try another tab or search." : "Orders appear after the next account sync (every 15 minutes, or “Sync now” on the Dashboard)."}
           </Empty>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className="-mx-5 overflow-x-auto">
               <table className="w-full">
                 <thead className="border-b border-slate-200">
                   <tr>
-                    <th className="table-th w-8">
+                    <th className="table-th w-8 pl-5">
                       <input
                         type="checkbox"
                         aria-label="Select all"
@@ -110,7 +121,7 @@ function OrdersPage() {
                     <th className="table-th">Order</th>
                     <th className="table-th">Items</th>
                     <th className="table-th">Buyer</th>
-                    <th className="table-th">Total</th>
+                    <th className="table-th num">Total</th>
                     <th className="table-th">Ship by</th>
                     <th className="table-th">Status</th>
                     <th className="table-th" />
@@ -121,8 +132,8 @@ function OrdersPage() {
                     const sb = shipByLabel(o.shipByDate);
                     const first = o.lineItems[0];
                     return (
-                      <tr key={o.orderId} className="cursor-pointer hover:bg-slate-50" onClick={() => setParam("order", o.orderId)}>
-                        <td className="table-td" onClick={(e) => e.stopPropagation()}>
+                      <tr key={o.orderId} className="cursor-pointer transition-colors hover:bg-slate-50/70" onClick={() => setParam("order", o.orderId)}>
+                        <td className="table-td pl-5" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             aria-label={`Select ${o.orderId}`}
@@ -138,9 +149,9 @@ function OrdersPage() {
                           <div className="flex items-center gap-2">
                             {first?.image ? (
                               // eslint-disable-next-line @next/next/no-img-element
-                              <img src={first.image} alt="" className="h-9 w-9 shrink-0 rounded object-cover" />
+                              <img src={first.image} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 object-cover" />
                             ) : (
-                              <div className="h-9 w-9 shrink-0 rounded bg-slate-100" />
+                              <div className="h-10 w-10 shrink-0 rounded-lg bg-slate-100" />
                             )}
                             <div className="min-w-0">
                               <div className="max-w-[16rem] truncate text-sm text-slate-800">{first?.title}</div>
@@ -157,7 +168,7 @@ function OrdersPage() {
                             {[o.shipTo.city, o.shipTo.state].filter(Boolean).join(", ")}
                           </div>
                         </td>
-                        <td className="table-td font-medium">{money(o.totals.total, o.totals.currency)}</td>
+                        <td className="table-td num whitespace-nowrap font-medium text-slate-900">{money(o.totals.total, o.totals.currency)}</td>
                         <td className="table-td whitespace-nowrap">
                           {o.status === "awaiting_shipment" ? (
                             <span className={cx("text-sm", sb.overdue ? "font-semibold text-rose-600" : sb.soon ? "font-medium text-amber-700" : "text-slate-600")}>{sb.text}</span>
@@ -172,7 +183,7 @@ function OrdersPage() {
                         <td className="table-td whitespace-nowrap">
                           <OrderStatusBadge order={o} />
                         </td>
-                        <td className="table-td text-right" onClick={(e) => e.stopPropagation()}>
+                        <td className="table-td pr-5 text-right" onClick={(e) => e.stopPropagation()}>
                           {o.status === "awaiting_shipment" && (
                             <Button size="sm" variant="secondary" onClick={() => setTracking(o)}>
                               Add tracking

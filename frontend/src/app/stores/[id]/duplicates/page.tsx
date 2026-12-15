@@ -1,12 +1,12 @@
 "use client";
-import { EyeOff, ExternalLink, Trash2 } from "lucide-react";
+import { CheckCircle2, CopyX, EyeOff, ExternalLink, Layers, ListChecks, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import { ConfirmDialog } from "@/components/promotions/ConfirmDialog";
 import { toast } from "@/components/toast";
-import { Alert, Badge, Button, Empty, Spinner, Stat, cx } from "@/components/ui";
+import { Alert, Badge, Button, Empty, Skeleton, SkeletonStats, Stat, cx } from "@/components/ui";
 import { api, fetcher, money } from "@/lib/api";
 
 interface DupListing {
@@ -95,18 +95,22 @@ export default function DuplicatesPage() {
   if (error) return <Alert>{error.message}</Alert>;
   if (isLoading || !data)
     return (
-      <div className="flex justify-center py-20 text-slate-400">
-        <Spinner />
+      <div className="space-y-6" aria-busy>
+        <SkeletonStats />
+        <Skeleton className="h-16 rounded-lg" />
+        {[0, 1].map((i) => (
+          <Skeleton key={i} className="h-40 rounded-xl" />
+        ))}
       </div>
     );
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Stat label="Duplicate groups" value={data.totals.groups} hint={`${data.scanned.toLocaleString()} active listings checked`} />
-        <Stat label="Extra copies" value={data.totals.extraListings} hint="Listings beyond one per item" />
-        <Stat label="Selected to end" value={picked.size} />
-        <Stat label="Hidden groups" value={data.ignoredCount} hint="Marked “not duplicates”" />
+        <Stat label="Duplicate groups" icon={Layers} tone={data.totals.groups ? "yellow" : "default"} value={data.totals.groups} hint={`${data.scanned.toLocaleString()} active listings checked`} />
+        <Stat label="Extra copies" icon={CopyX} tone={data.totals.extraListings ? "red" : "default"} value={data.totals.extraListings} hint="Listings beyond one per item" />
+        <Stat label="Selected to end" icon={ListChecks} tone="brand" value={picked.size} />
+        <Stat label="Hidden groups" icon={EyeOff} value={data.ignoredCount} hint="Marked “not duplicates”" />
       </div>
 
       <Alert kind="info">
@@ -116,9 +120,9 @@ export default function DuplicatesPage() {
       </Alert>
 
       <div className="flex flex-wrap items-center gap-3">
-        <div className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white text-sm shadow-sm">
+        <div className="inline-flex gap-1 rounded-lg bg-slate-100 p-1 text-sm">
           {(["all", "high", "medium"] as const).map((f) => (
-            <button key={f} onClick={() => setFilter(f)} className={cx("px-3 py-1.5 font-medium", filter === f ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50")}>
+            <button key={f} onClick={() => setFilter(f)} className={cx("rounded-md px-3 py-1.5 font-medium transition-colors", filter === f ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200" : "text-slate-500 hover:text-slate-800")}>
               {f === "all" ? "All" : f === "high" ? "Same SKU / title" : "Same part number"}
             </button>
           ))}
@@ -135,14 +139,14 @@ export default function DuplicatesPage() {
       {wholeGroup(selectedVisible) && <p className="text-sm text-rose-600">Keep at least one listing in every group.</p>}
 
       {!groups.length ? (
-        <Empty title="No duplicate listings found">Every active listing looks unique{data.ignoredCount ? " (some groups are hidden)" : ""}.</Empty>
+        <Empty icon={CheckCircle2} title="No duplicate listings found">Every active listing looks unique{data.ignoredCount ? " (some groups are hidden)" : ""}.</Empty>
       ) : (
         <div className="space-y-4">
           {groups.map((g) => {
             const sel = g.listings.filter((l) => picked.has(l.itemId)).map((l) => l.itemId);
             return (
               <div key={g.key} className="rounded-xl border border-slate-200 bg-white shadow-sm">
-                <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2 rounded-t-xl border-b border-slate-100 bg-slate-50/60 px-4 py-3">
                   <Badge color={g.confidence === "high" ? "red" : "yellow"}>{g.confidence === "high" ? "Likely duplicate" : "Check"}</Badge>
                   {g.reasons.map((r) => (
                     <Badge key={r} color="gray">
@@ -163,13 +167,13 @@ export default function DuplicatesPage() {
                   {g.listings.map((l) => {
                     const keep = l.itemId === g.keepItemId;
                     return (
-                      <li key={l.itemId} className={cx("flex items-center gap-3 px-4 py-2.5 text-sm", picked.has(l.itemId) && "bg-rose-50/50")}>
-                        <input type="checkbox" className="h-4 w-4 rounded border-slate-300" checked={picked.has(l.itemId)} onChange={() => toggle(l.itemId)} aria-label={`End ${l.itemId}`} />
+                      <li key={l.itemId} className={cx("flex items-center gap-3 px-4 py-2.5 text-sm transition-colors", picked.has(l.itemId) ? "bg-rose-50/60" : "hover:bg-slate-50/70")}>
+                        <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500" checked={picked.has(l.itemId)} onChange={() => toggle(l.itemId)} aria-label={`End ${l.itemId}`} />
                         {l.imageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={l.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded border border-slate-200 object-cover" />
+                          <img src={l.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg border border-slate-200 object-cover" />
                         ) : (
-                          <div className="h-11 w-11 shrink-0 rounded bg-slate-100" />
+                          <div className="h-11 w-11 shrink-0 rounded-lg bg-slate-100" />
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -184,7 +188,7 @@ export default function DuplicatesPage() {
                             {typeof l.quantityAvailable === "number" ? ` · ${l.quantityAvailable} available` : ""}
                           </div>
                         </div>
-                        <div className="text-right tabular-nums">{money(l.price ?? 0)}</div>
+                        <div className="text-right font-medium tabular-nums text-slate-900">{money(l.price ?? 0)}</div>
                         <a
                           href={`https://www.ebay.com/itm/${l.itemId}`}
                           target="_blank"
