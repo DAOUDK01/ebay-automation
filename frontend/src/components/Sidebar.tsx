@@ -43,18 +43,18 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
         {/* brand */}
         <div className={cx("flex h-14 shrink-0 items-center gap-2 border-b border-white/10", mini ? "justify-center px-2" : "px-4")}>
           <Link href="/stores" className="flex min-w-0 items-center gap-2">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-xs font-bold text-white">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 text-xs font-bold text-white shadow-sm ring-1 ring-inset ring-white/10">
               LO
             </span>
-            {!mini && <span className="truncate text-sm font-semibold text-white">Listing Optimizer</span>}
+            {!mini && <span className="truncate text-sm font-semibold tracking-tight text-white">Listing Optimizer</span>}
           </Link>
           {isMobile ? (
-            <button onClick={onCloseMobile} className="ml-auto rounded-md p-1.5 hover:bg-white/10" aria-label="Close menu">
+            <button onClick={onCloseMobile} className="ml-auto rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Close menu">
               <X className="h-5 w-5" />
             </button>
           ) : (
             !mini && (
-              <button onClick={onToggleCollapsed} className="ml-auto rounded-md p-1.5 hover:bg-white/10" aria-label="Collapse sidebar">
+              <button onClick={onToggleCollapsed} className="ml-auto rounded-md p-1.5 text-slate-500 hover:bg-white/10 hover:text-white" aria-label="Collapse sidebar" title="Collapse sidebar">
                 <PanelLeftClose className="h-4 w-4" />
               </button>
             )
@@ -67,9 +67,9 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
         </div>
 
         {/* nav */}
-        <nav className="flex-1 overflow-y-auto overflow-x-hidden py-3">
+        <nav className="flex-1 overflow-y-auto overflow-x-hidden py-4 [scrollbar-color:rgba(255,255,255,0.15)_transparent] [scrollbar-width:thin]">
           {storeId && (
-            <ul className="mb-4 space-y-0.5 px-2">
+            <ul className="mb-5 space-y-0.5 px-3">
               {GLOBAL_NAV.filter((i) => i.path !== "/stores").map((item) => (
                 <li key={item.label}>
                   <NavLink item={item} href={item.path} active={pathname.startsWith(item.path)} mini={mini} />
@@ -79,12 +79,12 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
           )}
           {storeId ? (
             STORE_NAV.map((section) => (
-              <div key={section.title} className="mb-4">
+              <div key={section.title} className="mb-5">
                 {!mini && (
-                  <div className="px-5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{section.title}</div>
+                  <div className="px-6 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-slate-500">{section.title}</div>
                 )}
                 {mini && <div className="mx-3 mb-2 border-t border-white/10 first:hidden" />}
-                <ul className="space-y-0.5 px-2">
+                <ul className="space-y-0.5 px-3">
                   {section.items.map((raw) => {
                     const { item, badge } = resolve(raw);
                     return (
@@ -97,7 +97,7 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
               </div>
             ))
           ) : (
-            <ul className="space-y-0.5 px-2">
+            <ul className="space-y-0.5 px-3">
               {GLOBAL_NAV.map((item) => (
                 <li key={item.label}>
                   <NavLink item={item} href={item.path} active={pathname === item.path || pathname.startsWith(`${item.path}/`)} mini={mini} />
@@ -112,7 +112,7 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
           {mini && (
             <button
               onClick={onToggleCollapsed}
-              className="mb-2 flex w-full justify-center rounded-md p-2 hover:bg-white/10"
+              className="mb-2 flex w-full justify-center rounded-md p-2 text-slate-400 hover:bg-white/10 hover:text-white"
               aria-label="Expand sidebar"
               title="Expand sidebar"
             >
@@ -159,17 +159,17 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
 function NavLink({ item, href, active, mini, badge }: { item: NavItem; href: string; active: boolean; mini: boolean; badge?: number }) {
   const Icon = item.icon;
   const base = cx(
-    "group relative flex items-center gap-3 rounded-md text-sm font-medium transition",
-    mini ? "justify-center px-2 py-2.5" : "px-3 py-2",
+    "group relative flex items-center gap-3 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-400 focus-visible:ring-offset-0",
+    mini ? "justify-center px-2 py-2.5" : "px-3 py-[7px]",
   );
   if (item.soon) {
     return (
-      <div className={cx(base, "cursor-default text-slate-500")} title={`${item.label} - coming soon`}>
+      <div className={cx(base, "cursor-default text-slate-600")} title={`${item.label} - coming soon`}>
         <Icon className="h-[18px] w-[18px] shrink-0" />
         {!mini && (
           <>
             <span className="truncate">{item.label}</span>
-            <span className="ml-auto rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            <span className="ml-auto rounded bg-white/5 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-slate-500 ring-1 ring-inset ring-white/5">
               Soon
             </span>
           </>
@@ -181,15 +181,17 @@ function NavLink({ item, href, active, mini, badge }: { item: NavItem; href: str
     <Link
       href={href}
       title={mini ? item.label : item.description}
-      className={cx(base, active ? "bg-brand-600 text-white shadow-sm" : "text-slate-300 hover:bg-white/5 hover:text-white")}
+      aria-current={active ? "page" : undefined}
+      className={cx(base, active ? "bg-white/[0.08] text-white" : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-100")}
     >
-      <Icon className="h-[18px] w-[18px] shrink-0" />
+      {active && !mini && <span aria-hidden className="absolute inset-y-1.5 -left-3 w-[3px] rounded-r-full bg-brand-400" />}
+      <Icon className={cx("h-[18px] w-[18px] shrink-0 transition-colors", active ? "text-brand-300" : "text-slate-500 group-hover:text-slate-300")} />
       {!mini && <span className="truncate">{item.label}</span>}
       {badge !== undefined &&
         (mini ? (
-          <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500" />
+          <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-slate-900" />
         ) : (
-          <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+          <span className="ml-auto min-w-[1.25rem] rounded-full bg-rose-500 px-1.5 py-0.5 text-center text-[10px] font-bold leading-none tabular-nums text-white">
             {badge > 99 ? "99+" : badge}
           </span>
         ))}
@@ -217,7 +219,7 @@ function StoreSwitcher({ storeId, mini }: { storeId?: string; mini: boolean }) {
         onClick={() => setOpen((v) => !v)}
         title={mini ? current?.name ?? "Choose store" : undefined}
         className={cx(
-          "flex w-full items-center gap-2.5 rounded-lg bg-white/5 text-left transition hover:bg-white/10",
+          "flex w-full items-center gap-2.5 rounded-lg bg-white/[0.04] text-left ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.08]",
           mini ? "justify-center p-2" : "px-2.5 py-2",
         )}
       >
@@ -245,7 +247,7 @@ function StoreSwitcher({ storeId, mini }: { storeId?: string; mini: boolean }) {
       {open && (
         <div
           className={cx(
-            "absolute z-50 mt-2 w-64 overflow-hidden rounded-lg border border-slate-700 bg-slate-800 py-1 shadow-xl",
+            "absolute z-50 mt-2 w-64 overflow-hidden rounded-lg border border-slate-700 bg-slate-800 py-1 shadow-2xl ring-1 ring-black/20",
             mini ? "left-full top-0 ml-2 mt-0" : "left-0 right-0 w-auto",
           )}
         >
@@ -291,14 +293,14 @@ function UserMenu({ user, mini }: { user: User; mini: boolean }) {
   const initials = (user.name || user.email).slice(0, 1).toUpperCase();
   if (mini) {
     return (
-      <button onClick={logout} title={`Sign out (${user.email})`} className="flex w-full justify-center rounded-md p-2 hover:bg-white/10">
+      <button onClick={logout} title={`Sign out (${user.email})`} className="flex w-full justify-center rounded-md p-2 text-slate-400 hover:bg-white/10 hover:text-white">
         <LogOut className="h-4 w-4" />
       </button>
     );
   }
   return (
     <div className="flex items-center gap-2.5 rounded-lg px-1.5 py-1">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-sm font-semibold text-white">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-500/25 text-sm font-semibold text-brand-100 ring-1 ring-inset ring-brand-400/30">
         {initials}
       </span>
       <span className="min-w-0 flex-1">

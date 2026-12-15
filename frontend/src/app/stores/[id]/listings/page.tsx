@@ -4,7 +4,8 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
 import { toast } from "@/components/toast";
-import { Button, Card, Empty, Pagination, Spinner } from "@/components/ui";
+import { FileUp, List, Search } from "lucide-react";
+import { Button, Card, Empty, Pagination, SkeletonTable } from "@/components/ui";
 import { api, fetcher, money, timeAgo } from "@/lib/api";
 import type { Listing, Paged } from "@/lib/types";
 
@@ -22,7 +23,7 @@ function CostCell({ storeId, l, onSaved }: { storeId: string; l: Listing; onSave
   }
   return (
     <input
-      className="input w-24 py-1"
+      className="input h-8 w-24 py-1 text-right tabular-nums"
       type="number"
       step="0.01"
       min="0"
@@ -77,14 +78,17 @@ export default function ListingsPage() {
     <div className="space-y-4">
       <Card
         title="Listings"
+        icon={List}
+        subtitle={data ? `${data.total.toLocaleString()} listings` : undefined}
         actions={
           <Button size="sm" variant="secondary" onClick={() => setShowImport((v) => !v)}>
+            <FileUp className="h-3.5 w-3.5" />
             Import costs (CSV)
           </Button>
         }
       >
         {showImport && (
-          <div className="mb-4 rounded-lg bg-slate-50 p-4">
+          <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
             <p className="mb-2 text-sm text-slate-600">
               Paste CSV with two columns: <code>id,cost</code>. <b>id</b> = eBay item ID or your SKU, <b>cost</b> = what the item costs you
               (incl. your shipping cost). With a cost, the optimizer may lower prices but never below cost + your minimum margin.
@@ -106,14 +110,17 @@ export default function ListingsPage() {
             setSearch(q);
           }}
         >
-          <input className="input max-w-sm" placeholder="Search title, item ID or SKU" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select className="input w-44" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))}>
+          <div className="relative w-full max-w-sm">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input className="input pl-9" placeholder="Search title, item ID or SKU" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <select className="input w-44" aria-label="Filter listings" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))}>
             <option value="">All active</option>
             <option value="never">Never optimized</option>
             <option value="processed">Optimized</option>
             <option value="nocost">No cost set</option>
           </select>
-          <select className="input w-44" value={sort} onChange={(e) => setSort(e.target.value)}>
+          <select className="input w-44" aria-label="Sort listings" value={sort} onChange={(e) => setSort(e.target.value)}>
             <option value="lastProcessedAt">Recently optimized</option>
             <option value="sold">Most sold</option>
             <option value="price">Highest price</option>
@@ -125,41 +132,39 @@ export default function ListingsPage() {
         </form>
 
         {!data ? (
-          <div className="flex justify-center py-16 text-slate-400">
-            <Spinner />
-          </div>
+          <SkeletonTable rows={8} cols={6} />
         ) : !data.total ? (
-          <Empty title="No listings found">If this is a new store, click “Sync listings from eBay” on the Overview tab.</Empty>
+          <Empty icon={List} title="No listings found">If this is a new store, click “Sync listings from eBay” on the Overview tab.</Empty>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className="-mx-5 overflow-x-auto">
               <table className="w-full">
                 <thead className="border-b border-slate-200">
                   <tr>
-                    <th className="table-th">Listing</th>
-                    <th className="table-th">Price</th>
-                    <th className="table-th">Sold</th>
-                    <th className="table-th">Watchers</th>
-                    <th className="table-th">Your cost</th>
+                    <th className="table-th pl-5">Listing</th>
+                    <th className="table-th num">Price</th>
+                    <th className="table-th num">Sold</th>
+                    <th className="table-th num">Watchers</th>
+                    <th className="table-th num">Your cost</th>
                     <th className="table-th">Optimized</th>
                     <th className="table-th" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {data.items.map((l) => (
-                    <tr key={l._id} className="hover:bg-slate-50">
-                      <td className="table-td">
+                    <tr key={l._id} className="transition-colors hover:bg-slate-50/70">
+                      <td className="table-td pl-5">
                         <div className="flex items-center gap-3">
                           <Link href={`/stores/${id}/listings/${l.itemId}`} className="shrink-0">
                             {l.imageUrl ? (
                               // eslint-disable-next-line @next/next/no-img-element
-                              <img src={l.imageUrl} alt="" className="h-10 w-10 rounded border border-slate-200 object-cover" />
+                              <img src={l.imageUrl} alt="" className="h-11 w-11 rounded-lg border border-slate-200 object-cover" />
                             ) : (
-                              <div className="h-10 w-10 rounded bg-slate-100" />
+                              <div className="h-11 w-11 rounded-lg bg-slate-100" />
                             )}
                           </Link>
                           <div className="min-w-0">
-                            <Link href={`/stores/${id}/listings/${l.itemId}`} className="line-clamp-2 font-medium hover:text-brand-700 hover:underline">
+                            <Link href={`/stores/${id}/listings/${l.itemId}`} className="line-clamp-2 font-medium text-slate-900 hover:text-brand-700 hover:underline">
                               {l.title}
                             </Link>
                             <div className="text-xs text-slate-400">
@@ -169,14 +174,16 @@ export default function ListingsPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="table-td">{money(l.price)}</td>
-                      <td className="table-td">{l.quantitySold}</td>
-                      <td className="table-td">{l.watchCount}</td>
+                      <td className="table-td num font-medium text-slate-900">{money(l.price)}</td>
+                      <td className="table-td num">{l.quantitySold}</td>
+                      <td className="table-td num">{l.watchCount}</td>
                       <td className="table-td">
+                        <div className="flex justify-end">
                         <CostCell storeId={id} l={l} onSaved={() => mutate()} />
+                        </div>
                       </td>
-                      <td className="table-td text-slate-500">{timeAgo(l.lastProcessedAt)}</td>
-                      <td className="table-td whitespace-nowrap text-right">
+                      <td className="table-td whitespace-nowrap text-slate-500">{timeAgo(l.lastProcessedAt)}</td>
+                      <td className="table-td whitespace-nowrap pr-5 text-right">
                         <Link
                           href={`/stores/${id}/listings/${l.itemId}?tab=edit`}
                           className="mr-1 inline-flex rounded-md px-2.5 py-1.5 text-xs font-medium text-brand-700 hover:bg-brand-50"

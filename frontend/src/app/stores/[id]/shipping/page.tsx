@@ -1,13 +1,13 @@
 "use client";
 import { confirmDialog } from "@/components/confirm";
-import { ArrowRight, Printer, RefreshCw } from "lucide-react";
+import { AlarmClock, ArrowRight, CheckCircle2, Clock, PackageCheck, Printer, RefreshCw, Truck } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import useSWR from "swr";
 import { InlineTracking } from "@/components/orders/InlineTracking";
 import { toast } from "@/components/toast";
-import { Alert, Badge, Button, Card, cx, Empty, Spinner, Stat } from "@/components/ui";
+import { Alert, Badge, Button, Card, cx, Empty, SkeletonStats, SkeletonTable, Spinner, Stat } from "@/components/ui";
 import { api, fetcher, money, timeAgo } from "@/lib/api";
 import { addressLines, itemsCount, shipByLabel, type PolicyFix, type QueueOrder } from "@/lib/orders";
 
@@ -17,20 +17,24 @@ function Queue({ storeId }: { storeId: string }) {
   });
   if (!data)
     return (
-      <div className="flex justify-center py-16 text-slate-400">
-        <Spinner />
+      <div className="space-y-4" aria-busy>
+        <SkeletonStats count={3} />
+        <Card>
+          <SkeletonTable rows={6} cols={5} />
+        </Card>
       </div>
     );
   const ids = data.items.map((o) => encodeURIComponent(o.orderId)).join(",");
   return (
     <div className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-3">
-        <Stat label="To ship" value={data.items.length} />
-        <Stat label="Overdue" value={<span className={data.overdue ? "text-rose-600" : ""}>{data.overdue}</span>} hint="Ship-by date has passed" />
-        <Stat label="Due within 24h" value={data.dueToday} />
+        <Stat label="To ship" icon={Truck} tone="brand" value={data.items.length} />
+        <Stat label="Overdue" icon={AlarmClock} tone={data.overdue ? "red" : "default"} value={data.overdue} hint="Ship-by date has passed" />
+        <Stat label="Due within 24h" icon={Clock} tone={data.dueToday ? "yellow" : "default"} value={data.dueToday} />
       </div>
       <Card
         title="Awaiting shipment"
+        icon={PackageCheck}
         actions={
           data.items.length > 0 && (
             <Link href={`/stores/${storeId}/orders/print?ids=${ids}`} target="_blank">
@@ -42,25 +46,25 @@ function Queue({ storeId }: { storeId: string }) {
         }
       >
         {!data.items.length ? (
-          <Empty title="All caught up">No paid orders are waiting to be shipped.</Empty>
+          <Empty icon={CheckCircle2} title="All caught up">No paid orders are waiting to be shipped.</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="-mx-5 overflow-x-auto">
             <table className="w-full">
               <thead className="border-b border-slate-200">
                 <tr>
-                  <th className="table-th">Ship by</th>
+                  <th className="table-th pl-5">Ship by</th>
                   <th className="table-th">Order</th>
                   <th className="table-th">Ship to</th>
                   <th className="table-th">Service</th>
-                  <th className="table-th">Tracking</th>
+                  <th className="table-th pr-5">Tracking</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.items.map((o) => {
                   const sb = shipByLabel(o.shipByDate);
                   return (
-                    <tr key={o.orderId} className={cx(o.overdue ? "bg-rose-50/70" : o.dueSoon ? "bg-amber-50/50" : "")}>
-                      <td className="table-td whitespace-nowrap">
+                    <tr key={o.orderId} className={cx("transition-colors", o.overdue ? "bg-rose-50/70" : o.dueSoon ? "bg-amber-50/50" : "hover:bg-slate-50/70")}>
+                      <td className="table-td whitespace-nowrap pl-5">
                         <span className={cx("text-sm", o.overdue ? "font-semibold text-rose-600" : o.dueSoon ? "font-medium text-amber-700" : "text-slate-600")}>
                           {sb.text}
                         </span>
@@ -82,7 +86,7 @@ function Queue({ storeId }: { storeId: string }) {
                         {o.shippingService || "—"}
                         <div>{money(o.totals.shipping, o.totals.currency)} paid</div>
                       </td>
-                      <td className="table-td">
+                      <td className="table-td pr-5">
                         <InlineTracking storeId={storeId} order={o} onDone={() => mutate()} />
                       </td>
                     </tr>
@@ -112,9 +116,9 @@ function PolicyFixes({ storeId }: { storeId: string }) {
 
   if (!data)
     return (
-      <div className="flex justify-center py-16 text-slate-400">
-        <Spinner />
-      </div>
+      <Card>
+        <SkeletonTable rows={6} cols={4} />
+      </Card>
     );
   const items = data.items;
   const allChecked = items.length > 0 && items.every((f) => selected.includes(f.itemId));
@@ -148,6 +152,7 @@ function PolicyFixes({ storeId }: { storeId: string }) {
   return (
     <Card
       title="Listings on the wrong shipping policy"
+      icon={Truck}
       actions={
         <>
           <Button size="sm" variant="ghost" onClick={() => (live ? mutate() : setLive(true))} loading={isValidating} title="Re-run the check against your current eBay shipping policies">
@@ -165,16 +170,16 @@ function PolicyFixes({ storeId }: { storeId: string }) {
         </div>
       )}
       {!items.length ? (
-        <Empty title="No policy fixes">
+        <Empty icon={CheckCircle2} title="No policy fixes">
           Every analysed listing is on the suggested shipping policy. Listings are analysed when the optimizer processes them (Shipping weight
           module).
         </Empty>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="-mx-5 overflow-x-auto">
           <table className="w-full">
             <thead className="border-b border-slate-200">
               <tr>
-                <th className="table-th w-8">
+                <th className="table-th w-8 pl-5">
                   <input
                     type="checkbox"
                     aria-label="Select all"
@@ -192,8 +197,8 @@ function PolicyFixes({ storeId }: { storeId: string }) {
               {items.map((f) => {
                 const st = state[f.itemId];
                 return (
-                  <tr key={f.itemId} className="hover:bg-slate-50">
-                    <td className="table-td">
+                  <tr key={f.itemId} className="transition-colors hover:bg-slate-50/70">
+                    <td className="table-td pl-5">
                       <input
                         type="checkbox"
                         aria-label={`Select ${f.itemId}`}
@@ -206,9 +211,9 @@ function PolicyFixes({ storeId }: { storeId: string }) {
                       <div className="flex items-center gap-2">
                         {f.imageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={f.imageUrl} alt="" className="h-9 w-9 shrink-0 rounded object-cover" />
+                          <img src={f.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 object-cover" />
                         ) : (
-                          <div className="h-9 w-9 shrink-0 rounded bg-slate-100" />
+                          <div className="h-10 w-10 shrink-0 rounded-lg bg-slate-100" />
                         )}
                         <div className="min-w-0">
                           <Link href={`/stores/${storeId}/listings/${f.itemId}`} className="block max-w-xs truncate text-sm font-medium text-slate-800 hover:text-brand-700">
@@ -232,7 +237,7 @@ function PolicyFixes({ storeId }: { storeId: string }) {
                         {f.pendingInBatch && " · also waiting in a review batch"}
                       </div>
                     </td>
-                    <td className="table-td whitespace-nowrap text-right">
+                    <td className="table-td whitespace-nowrap pr-5 text-right">
                       {st === "pending" ? (
                         <Spinner className="h-4 w-4 text-slate-400" />
                       ) : st === "done" ? (
@@ -249,7 +254,7 @@ function PolicyFixes({ storeId }: { storeId: string }) {
             </tbody>
           </table>
           {Object.values(state).some((s) => s !== "pending" && s !== "done") && (
-            <div className="mt-3">
+            <div className="mt-3 px-5">
               <Alert>
                 {Object.entries(state)
                   .filter(([, s]) => s !== "pending" && s !== "done")
@@ -274,7 +279,7 @@ function ShippingPage() {
   const tab = useSearchParams().get("tab") === "policies" ? "policies" : "queue";
   return (
     <div className="space-y-4">
-      <div className="flex border-b border-slate-200">
+      <div className="flex overflow-x-auto border-b border-slate-200">
         {[
           ["queue", "Awaiting shipment"],
           ["policies", "Policy fixes"],
@@ -283,8 +288,8 @@ function ShippingPage() {
             key={k}
             onClick={() => router.replace(`${pathname}${k === "queue" ? "" : "?tab=policies"}`, { scroll: false })}
             className={cx(
-              "whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition",
-              tab === k ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:text-slate-800",
+              "-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors",
+              tab === k ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800",
             )}
           >
             {label}

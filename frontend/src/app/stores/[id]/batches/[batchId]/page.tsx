@@ -1,5 +1,6 @@
 "use client";
 import { confirmDialog } from "@/components/confirm";
+import { ArrowLeft, Inbox, Layers } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -8,7 +9,7 @@ import { BatchProgress } from "@/components/BatchProgress";
 import { Modal } from "@/components/feedback/Modal";
 import { ProposalCard } from "@/components/ProposalCard";
 import { toast } from "@/components/toast";
-import { Alert, Button, Card, Spinner, StatusBadge, cx } from "@/components/ui";
+import { Alert, Button, Card, Empty, Skeleton, StatusBadge, cx } from "@/components/ui";
 import { api, dateTime, fetcher, money } from "@/lib/api";
 import type { Batch, Proposal } from "@/lib/types";
 
@@ -42,8 +43,13 @@ export default function BatchReviewPage() {
 
   if (!data)
     return (
-      <div className="flex justify-center py-20 text-slate-400">
-        <Spinner />
+      <div className="space-y-4" aria-busy>
+        <Skeleton className="h-4 w-24" />
+        <Skeleton className="h-36 rounded-xl" />
+        <Skeleton className="h-8 w-96 max-w-full rounded-lg" />
+        {[0, 1].map((i) => (
+          <Skeleton key={i} className="h-40 rounded-xl" />
+        ))}
       </div>
     );
   const { batch, proposals } = data;
@@ -143,8 +149,8 @@ export default function BatchReviewPage() {
           </ul>
         </Modal>
       )}
-      <Link href={`/stores/${id}/batches`} className="text-xs text-slate-500 hover:text-slate-700">
-        ← All batches
+      <Link href={`/stores/${id}/batches`} className="group inline-flex items-center gap-1 rounded text-sm font-medium text-slate-500 hover:text-slate-900">
+        <ArrowLeft className="h-4 w-4 transition group-hover:-translate-x-0.5" /> All batches
       </Link>
       <Card
         title={
@@ -152,6 +158,7 @@ export default function BatchReviewPage() {
             Batch #{batch.number} <StatusBadge status={batch.status} />
           </span>
         }
+        icon={Layers}
         actions={
           <>
             {failed > 0 && (
@@ -179,18 +186,24 @@ export default function BatchReviewPage() {
           </>
         }
       >
-        <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-slate-600">
-          <span>
-            Processed {batch.counts.processed}/{batch.counts.total}
-          </span>
-          <span>Pushed {batch.counts.pushed}</span>
-          <span>No change {batch.counts.noChange}</span>
-          <span>Errors {batch.counts.errors + batch.counts.failed}</span>
-          <span>Claude cost {money(batch.costUsd)}</span>
-          <span>
-            {batch.mode} mode · started {dateTime(batch.startedAt)}
-          </span>
-        </div>
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
+          {(
+            [
+              ["Processed", `${batch.counts.processed}/${batch.counts.total}`, ""],
+              ["Pushed", batch.counts.pushed, "text-emerald-700"],
+              ["No change", batch.counts.noChange, ""],
+              ["Errors", batch.counts.errors + batch.counts.failed, batch.counts.errors + batch.counts.failed ? "text-rose-600" : ""],
+              ["Claude cost", money(batch.costUsd), ""],
+              ["Started", dateTime(batch.startedAt), ""],
+            ] as const
+          ).map(([k, v, c]) => (
+            <div key={k} className="min-w-0">
+              <dt className="text-xs text-slate-500">{k}</dt>
+              <dd className={cx("truncate font-semibold tabular-nums text-slate-900", c)}>{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="mt-2 text-xs capitalize text-slate-500">{batch.mode} mode</div>
         <div className="mt-4 empty:hidden">
           <BatchProgress batch={batch} />
         </div>
@@ -201,23 +214,23 @@ export default function BatchReviewPage() {
         )}
       </Card>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
         {FILTERS.map((f) => (
           <button
             key={f.key}
             onClick={() => setFilter(f.key)}
             className={cx(
-              "rounded-full px-3 py-1 text-sm",
-              filter === f.key ? "bg-brand-600 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50",
+              "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+              filter === f.key ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200" : "text-slate-500 hover:text-slate-800",
             )}
           >
-            {f.label} ({counts[f.key]})
+            {f.label} <span className="ml-0.5 tabular-nums text-slate-400">{counts[f.key]}</span>
           </button>
         ))}
       </div>
 
       {!shown.length ? (
-        <p className="py-10 text-center text-sm text-slate-500">Nothing here.</p>
+        <Empty icon={Inbox} title="Nothing here" />
       ) : (
         <div className="space-y-4">
           {shown.map((p) => (

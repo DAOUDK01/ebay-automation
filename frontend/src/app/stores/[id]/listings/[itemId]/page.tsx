@@ -9,7 +9,7 @@ import { ListingPreview } from "@/components/listing/ListingPreview";
 import { ProposalCard } from "@/components/ProposalCard";
 import { useStore } from "@/components/StoreContext";
 import { toast } from "@/components/toast";
-import { Alert, Button, Empty, Spinner, cx } from "@/components/ui";
+import { Alert, Button, Empty, Skeleton, Spinner, cx } from "@/components/ui";
 import { api, fetcher, money, timeAgo } from "@/lib/api";
 import type { ListingDetails, Proposal } from "@/lib/types";
 
@@ -43,14 +43,24 @@ function ListingPage() {
 
   return (
     <div className="space-y-5">
-      <Link href={`/stores/${id}/listings`} className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
-        <ArrowLeft className="h-4 w-4" /> All listings
+      <Link href={`/stores/${id}/listings`} className="group inline-flex items-center gap-1 rounded text-sm font-medium text-slate-500 hover:text-slate-900">
+        <ArrowLeft className="h-4 w-4 transition group-hover:-translate-x-0.5" /> All listings
       </Link>
 
       {isLoading ? (
-        <div className="flex flex-col items-center gap-3 py-24 text-slate-400">
-          <Spinner />
-          <span className="text-sm">Loading the listing from eBay…</span>
+        <div className="space-y-5" aria-busy>
+          <div className="flex items-start gap-3">
+            <Skeleton className="h-14 w-14 shrink-0 rounded-lg" />
+            <div className="flex-1 space-y-2 pt-1">
+              <Skeleton className="h-5 w-2/3" />
+              <Skeleton className="h-3.5 w-1/2" />
+            </div>
+          </div>
+          <Skeleton className="h-9 w-72 rounded-lg" />
+          <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-20 text-sm text-slate-400 shadow-sm">
+            <Spinner className="h-4 w-4" />
+            Loading the listing from eBay…
+          </div>
         </div>
       ) : error ? (
         <Alert>{error.message}</Alert>
@@ -63,7 +73,7 @@ function ListingPage() {
                 <img src={data.item.imageUrl} alt="" className="h-14 w-14 shrink-0 rounded-lg border border-slate-200 object-cover" />
               )}
               <div className="min-w-0">
-                <h1 className="text-lg font-semibold leading-snug text-slate-900">{data.item.title}</h1>
+                <h1 className="text-lg font-semibold leading-snug tracking-tight text-slate-900">{data.item.title}</h1>
                 <p className="mt-0.5 text-sm text-slate-500">
                   {data.item.itemId}
                   {data.item.sku && ` · ${data.item.sku}`} · {money(data.item.price, data.item.currency)} · {data.item.categoryName}
@@ -79,21 +89,21 @@ function ListingPage() {
                 href={data.item.url || `https://www.ebay.com/itm/${itemId}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 hover:text-slate-900"
               >
                 View on eBay <ExternalLink className="h-3.5 w-3.5" />
               </a>
             </div>
           </div>
 
-          <div className="flex gap-1 border-b border-slate-200">
+          <div className="flex gap-1 overflow-x-auto border-b border-slate-200">
             {TABS.map((t) => (
               <button
                 key={t.key}
                 onClick={() => setTab(t.key)}
                 className={cx(
-                  "-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition",
-                  tab === t.key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:text-slate-800",
+                  "-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors",
+                  tab === t.key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800",
                 )}
               >
                 <t.icon className="h-4 w-4" /> {t.label}
@@ -117,11 +127,13 @@ function ListingPage() {
           )}
           {tab === "history" &&
             (!history.data ? (
-              <div className="flex justify-center py-16 text-slate-400">
-                <Spinner />
+              <div className="space-y-4" aria-busy>
+                {[0, 1].map((i) => (
+                  <Skeleton key={i} className="h-36 rounded-xl" />
+                ))}
               </div>
             ) : !history.data.proposals.length ? (
-              <Empty title="No changes yet">Optimizer suggestions and your manual edits for this listing appear here.</Empty>
+              <Empty icon={History} title="No changes yet">Optimizer suggestions and your manual edits for this listing appear here.</Empty>
             ) : (
               <div className="space-y-4">
                 {history.data.proposals.map((p) => (

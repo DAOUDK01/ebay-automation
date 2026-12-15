@@ -8,7 +8,7 @@ import { PnlTable } from "@/components/finances/PnlTable";
 import { ProfitTable } from "@/components/finances/ProfitTable";
 import { SyncStatus } from "@/components/finances/SyncStatus";
 import { TransactionsTable } from "@/components/finances/TransactionsTable";
-import { Alert, Card, Spinner, cx } from "@/components/ui";
+import { Alert, Card, Skeleton, SkeletonStats, cx } from "@/components/ui";
 import { fetcher } from "@/lib/api";
 import type { FinancesSummary } from "@/lib/finances";
 
@@ -29,8 +29,10 @@ function FinancesPage() {
   if (error) return <Alert>{error.message}</Alert>;
   if (!data)
     return (
-      <div className="flex justify-center py-20 text-slate-400">
-        <Spinner />
+      <div className="space-y-6" aria-busy>
+        <Skeleton className="h-5 w-64" />
+        <SkeletonStats />
+        <Skeleton className="h-80 w-full rounded-xl" />
       </div>
     );
 
@@ -49,14 +51,14 @@ function FinancesPage() {
       <FundsTiles summary={data} />
 
       <Card className="overflow-hidden">
-        <div className="-mx-5 -mt-5 mb-5 flex gap-1 overflow-x-auto border-b border-slate-200 px-3">
+        <div className="-mx-5 -mt-5 mb-5 flex gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50/60 px-3">
           {TABS.map((t) => (
             <button
               key={t.key}
               onClick={() => router.replace(`/stores/${id}/finances${t.key === "profit" ? "" : `?tab=${t.key}`}`, { scroll: false })}
               className={cx(
-                "whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium transition",
-                tab === t.key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:text-slate-800",
+                "-mb-px whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium transition-colors",
+                tab === t.key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800",
               )}
             >
               {t.label}

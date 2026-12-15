@@ -7,7 +7,8 @@ import { LineChart } from "@/components/analytics/LineChart";
 import { NoSalesList, TopListingsTable } from "@/components/analytics/ListingTrafficTable";
 import { Funnel, Kpi, RangeToggle, TopSellers, WeekdayBars } from "@/components/analytics/Panels";
 import { SyncStatus } from "@/components/finances/SyncStatus";
-import { Alert, Card, Empty, Spinner } from "@/components/ui";
+import { BarChart3, Eye, ShoppingBag } from "lucide-react";
+import { Alert, Card, Empty, Skeleton, SkeletonStats, SkeletonTable } from "@/components/ui";
 import { fetcher, money } from "@/lib/api";
 import type { AnalyticsOverview, ListingTrafficResponse, RangeDays, SalesReport } from "@/lib/analytics";
 
@@ -24,8 +25,13 @@ export default function AnalyticsPage() {
   if (error) return <Alert>{error.message}</Alert>;
   if (!data)
     return (
-      <div className="flex justify-center py-20 text-slate-400">
-        <Spinner />
+      <div className="space-y-6" aria-busy>
+        <Skeleton className="h-9 w-72 rounded-lg" />
+        <SkeletonStats />
+        <div className="grid gap-4 xl:grid-cols-2">
+          <Skeleton className="h-64 rounded-xl" />
+          <Skeleton className="h-64 rounded-xl" />
+        </div>
       </div>
     );
   const t = data.totals;
@@ -43,13 +49,14 @@ export default function AnalyticsPage() {
 
       {/* ---------------- sales (orders) */}
       <section className="space-y-4">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Sales</h2>
+        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Sales</h2>
         {!s ? (
-          <div className="flex justify-center py-8 text-slate-400">
-            <Spinner />
+          <div className="space-y-4" aria-busy>
+            <SkeletonStats />
+            <Skeleton className="h-64 rounded-xl" />
           </div>
         ) : !s.hasOrders ? (
-          <Empty title="No orders synced yet">Sales numbers appear after the Orders module syncs (Settings → Account sync).</Empty>
+          <Empty icon={ShoppingBag} title="No orders synced yet">Sales numbers appear after the Orders module syncs (Settings → Account sync).</Empty>
         ) : (
           <>
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -88,7 +95,7 @@ export default function AnalyticsPage() {
 
       {/* ---------------- traffic */}
       <section className="space-y-4">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Traffic</h2>
+        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Traffic</h2>
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
           <Kpi label="Impressions" value={t.impressions.toLocaleString()} delta={data.change?.impressions} hint="Search & browse" />
           <Kpi label="Views" value={t.views.toLocaleString()} delta={data.change?.views} hint="Listing page views" />
@@ -97,7 +104,7 @@ export default function AnalyticsPage() {
           <Kpi label="Conversion" value={pct(t.conversion)} hint={data.previous ? `was ${pct(data.previous.conversion)}` : "Sales ÷ views"} />
         </div>
         {!data.hasData ? (
-          <Empty title="No traffic data yet">eBay&apos;s traffic report loads with the next Analytics refresh.</Empty>
+          <Empty icon={Eye} title="No traffic data yet">eBay&apos;s traffic report loads with the next Analytics refresh.</Empty>
         ) : (
           <div className="grid gap-4 xl:grid-cols-3">
             <LineChart title="Impressions" total={t.impressions.toLocaleString()} periodLabel={period} points={data.days.map((d) => ({ day: d.day, value: d.impressions }))} />
@@ -115,7 +122,7 @@ export default function AnalyticsPage() {
           <Card
             title="Top listings (30 days)"
             actions={
-              <select className="input w-40 py-1 text-xs" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort top listings">
+              <select className="input h-8 w-40 py-1 text-xs" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort top listings">
                 <option value="views">Most views</option>
                 <option value="impressions">Most impressions</option>
                 <option value="sales">Most sales</option>
@@ -123,13 +130,11 @@ export default function AnalyticsPage() {
             }
           >
             {!listings.data ? (
-              <div className="flex justify-center py-8 text-slate-400">
-                <Spinner />
-              </div>
+              <SkeletonTable rows={5} cols={4} />
             ) : listings.data.top.length ? (
               <TopListingsTable storeId={id} rows={listings.data.top} />
             ) : (
-              <Empty title="No listing traffic yet" />
+              <Empty icon={BarChart3} title="No listing traffic yet" />
             )}
           </Card>
           <Card title="Views but no sales">
