@@ -7,7 +7,7 @@ import { encrypt } from "../lib/crypto";
 import { consentUrl, exchangeCode, seedUserToken, USER_SCOPES } from "../lib/ebay/auth";
 import { TradingClient } from "../lib/ebay/trading";
 import { logger } from "../lib/logger";
-import { requireAuth } from "../middleware/auth";
+import { requireAuth, sessionUserId } from "../middleware/auth";
 import { HttpError, parseBody } from "../middleware/error";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../models/Store";
 import { makeTrigger, MessageNotify, parseNotification, subscribe, verifyNotification } from "../modules/messages/notifications";
@@ -81,6 +81,20 @@ async function connectStore(userId: string, code: string) {
   return store!;
 }
 
+/** The user who started this connection, or null when the link is expired or not ours. */
+function stateUser(state: string): string | null {
+  try {
+    const { uid } = jwt.verify(state, env.jwtSecret) as { uid?: unknown };
+    return typeof uid === "string" && uid ? uid : null;
+  } catch {
+    return null;
+  }
+}
+
+const LINK_EXPIRED = "Connection link expired - please try again";
+/** Without this check, a seller who opens someone else's link would connect their eBay account to that person's login. */
+const OTHER_USER = "This connection was started by a different user. Sign in and click Connect eBay account yourself.";
+
 /** Step 1: frontend asks for the eBay consent URL and redirects the browser there. */
 router.get("/connect-url", requireAuth, (req, res) => {
   const state = jwt.sign({ uid: req.userId }, env.jwtSecret, { expiresIn: "20m" });
@@ -93,12 +107,15 @@ router.get("/callback", async (req, res) => {
   const code = String(req.query.code ?? "");
   const state = String(req.query.state ?? "");
   if (!code) return fail("eBay did not return an authorization code (consent declined?)");
-  let uid: string;
-  try {
-    uid = (jwt.verify(state, env.jwtSecret) as { uid: string }).uid;
-  } catch {
-    return fail("Connection link expired - please try again");
+  const uid = stateUser(state);
+  if (!uid) return fail(LINK_EXPIRED);
+  const signedIn = sessionUserId(req);
+  if (!signedIn) {
+    // eBay may send the browser straight to the API's own address, where the website's cookie isn't sent:
+    // the website finishes through /exchange, which checks who is signed in
+    return res.redirect(`${env.frontendUrl}/stores?${new URLSearchParams({ ebayCode: code, ebayState: state })}`);
   }
+  if (signedIn !== uid) return fail(OTHER_USER);
   try {
     const store = await connectStore(uid, code);
     res.redirect(`${env.frontendUrl}/stores/${store._id}?connected=1`);
@@ -108,18 +125,34 @@ router.get("/callback", async (req, res) => {
   }
 });
 
-/** Step 2 (manual fallback): paste the URL eBay redirected to (useful on localhost without https). */
+/** Step 2 (from the website: see /callback), or the manual fallback: paste the URL eBay redirected to (useful on localhost without https). */
 router.post("/exchange", requireAuth, async (req, res) => {
-  const { redirectUrl } = parseBody(z.object({ redirectUrl: z.string().min(5) }), req.body);
-  let code = redirectUrl.trim();
-  try {
-    const u = new URL(redirectUrl);
-    code = u.searchParams.get("code") ?? code;
-  } catch {
-    /* raw code pasted */
+  const body = parseBody(
+    z.union([z.object({ code: z.string().min(1), state: z.string().min(1) }), z.object({ redirectUrl: z.string().min(5) })]),
+    req.body,
+  );
+  let code: string;
+  let state: string | null;
+  if ("code" in body) {
+    ({ code, state } = body);
+  } else {
+    code = body.redirectUrl.trim();
+    state = null;
+    try {
+      const u = new URL(code);
+      code = u.searchParams.get("code") ?? code;
+      state = u.searchParams.get("state");
+    } catch {
+      /* raw code pasted */
+    }
+    code = decodeURIComponent(code);
   }
-  if (!code) throw new HttpError(400, "No code found in that URL");
-  const store = await connectStore(req.userId!, decodeURIComponent(code));
+  if (state !== null) {
+    const uid = stateUser(state);
+    if (!uid) throw new HttpError(400, LINK_EXPIRED);
+    if (uid !== req.userId) throw new HttpError(403, OTHER_USER);
+  }
+  const store = await connectStore(req.userId!, code);
   res.json({ store: { id: String(store._id), name: store.name, ebayUserId: store.ebayUserId } });
 });
 

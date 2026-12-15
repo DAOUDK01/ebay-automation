@@ -1,0 +1,165 @@
+/**
+ * The eBay side of Master Inventory: every listing of every connected account, indexed by part number,
+ * with the quantity available and its eBay compatibility table.
+ *
+ * Runs as the "catalog" account module (after the Inventory module, which supplies quantities):
+ *  1. index all listings from the Inventory sync (title + SKU part numbers) - no eBay calls
+ *  2. fill fitment/specifics for free from the optimizer's saved snapshots of listings it already read
+ *  3. read up to CATALOG_DETAILS_PER_RUN full listings from eBay (GetItem) per run, oldest first,
+ *     so eBay's daily call limit is never used up (a store of 8,000 listings is complete in about a day)
+ */
+import { ConnectionRejected } from "../lib/ebay/auth";
+import type { CompatRow, EbayItem } from "../lib/ebay/types";
+import { Listing } from "../models/Listing";
+import { Proposal } from "../models/Proposal";
+import type { StoreDocument } from "../models/Store";
+import { InventoryItem } from "../modules/inventory/model";
+import type { SyncContext, SyncResult } from "../modules/types";
+import { ListingPart } from "./models";
+import { dedupe, isPartNumberLike, listingPartNumbers, normPn } from "./partNumbers";
+
+export const DETAILS_PER_RUN = Math.max(0, Number(process.env.CATALOG_DETAILS_PER_RUN ?? 40));
+/** full listings are read again after this long, or as soon as their title changes */
+export const DETAILS_MAX_AGE_DAYS = 30;
+/** a listing eBay failed to return is tried again after this long */
+const RETRY_AFTER_HOURS = 24;
+export const MAX_COMPAT_ROWS = 1500;
+const FIT = ["Year", "Make", "Model", "Trim", "Engine"] as const;
+
+export const compactRows = (rows: CompatRow[] = []) =>
+  rows
+    .map((r) => Object.fromEntries(FIT.filter((f) => r[f]).map((f) => [f, String(r[f])])) as CompatRow)
+    .filter((r) => r.Make || r.Model)
+    .slice(0, MAX_COMPAT_ROWS);
+
+/** Part numbers to index for a listing: its specifics' numbers first, then the title's. */
+function numbers(title: string, specPns: string[]) {
+  const raw = dedupe([...specPns, ...listingPartNumbers(title)]).slice(0, 30);
+  return { partNumbersRaw: raw, partNumbers: raw.map(normPn) };
+}
+
+/** What a full listing (GetItem / optimizer snapshot) adds to the index. */
+export function detailsFields(item: Pick<EbayItem, "title" | "itemSpecifics" | "condition"> & { compatibilityAll?: CompatRow[]; compatibilitySample?: CompatRow[] }) {
+  const specPns = listingPartNumbers("", item.itemSpecifics ?? {});
+  const compat = compactRows(item.compatibilityAll ?? item.compatibilitySample ?? []);
+  return {
+    specPartNumbers: specPns,
+    ...numbers(item.title, specPns),
+    condition: item.condition ?? "",
+    brand: item.itemSpecifics?.Brand?.[0] ?? "",
+    compat,
+    compatCount: compat.length,
+    detailsTitle: item.title,
+    detailsError: "",
+  };
+}
+
+/** Step 1: one index row per listing, from the Inventory module's stock snapshot (or the optimizer's list). */
+async function indexListings(store: StoreDocument): Promise<number> {
+  let rows: { itemId: string; title: string; sku: string; url: string; imageUrl: string; price: number; currency: string; quantity: number | null; status: string }[] =
+    (await InventoryItem.find({ storeId: store._id }).select("itemId title sku url imageUrl price currency quantityAvailable status").lean()).map((r: any) => ({
+      itemId: r.itemId, title: r.title ?? "", sku: r.sku ?? "", url: r.url ?? "", imageUrl: r.imageUrl ?? "",
+      price: r.price ?? 0, currency: r.currency ?? "USD", quantity: r.quantityAvailable ?? 0, status: r.status ?? "active",
+    }));
+  if (!rows.length) {
+    rows = (await Listing.find({ storeId: store._id }).select("itemId title sku imageUrl price active").lean()).map((r: any) => ({
+      itemId: r.itemId, title: r.title ?? "", sku: r.sku ?? "", url: `https://www.ebay.com/itm/${r.itemId}`, imageUrl: r.imageUrl ?? "",
+      price: r.price ?? 0, currency: "USD", quantity: null, status: r.active ? "active" : "ended",
+    }));
+  }
+  if (!rows.length) return 0;
+  const spec = new Map(
+    (await ListingPart.find({ storeId: store._id }).select("itemId specPartNumbers").lean()).map((p: any) => [p.itemId, p.specPartNumbers ?? []]),
+  );
+  for (let i = 0; i < rows.length; i += 1000) {
+    await ListingPart.bulkWrite(
+      rows.slice(i, i + 1000).map((r) => ({
+        updateOne: {
+          filter: { storeId: store._id, itemId: r.itemId },
+          update: {
+            $set: {
+              userId: store.userId,
+              ...r,
+              url: r.url || `https://www.ebay.com/itm/${r.itemId}`,
+              skuNorm: isPartNumberLike(r.sku) ? normPn(r.sku) : "",
+              ...numbers(r.title, spec.get(r.itemId) ?? []),
+            },
+          },
+          upsert: true,
+        },
+      })),
+    );
+  }
+  return rows.length;
+}
+
+/** Step 2: listings the optimizer already read in full (its review snapshots) need no eBay call. */
+async function fillFromSnapshots(store: StoreDocument): Promise<number> {
+  const need = (await ListingPart.find({ storeId: store._id, detailsAt: null }).select("itemId").limit(2000).lean()).map((p) => p.itemId);
+  let filled = 0;
+  for (let i = 0; i < need.length; i += 200) {
+    const snaps = await Proposal.find({ storeId: store._id, itemId: { $in: need.slice(i, i + 200) }, "before.itemSpecifics": { $exists: true } })
+      .sort({ createdAt: -1 })
+      .select("itemId createdAt before.title before.itemSpecifics before.condition before.compatibilityAll before.compatibilitySample")
+      .lean();
+    const latest = new Map<string, any>();
+    for (const s of snaps) if (!latest.has(s.itemId)) latest.set(s.itemId, s);
+    for (const [itemId, s] of latest) {
+      await ListingPart.updateOne(
+        { storeId: store._id, itemId, detailsAt: null },
+        { $set: { ...detailsFields(s.before), detailsAt: s.createdAt ?? new Date() } },
+      );
+      filled++;
+    }
+  }
+  return filled;
+}
+
+/** Read one listing in full from eBay and save its part numbers + fitment. */
+export async function loadDetails(store: StoreDocument, trading: { getItem: (id: string) => Promise<EbayItem> }, itemId: string) {
+  try {
+    const item = await trading.getItem(itemId);
+    await ListingPart.updateOne({ storeId: store._id, itemId }, { $set: { ...detailsFields(item), detailsAt: new Date() } });
+    return true;
+  } catch (e: any) {
+    if (e instanceof ConnectionRejected) throw e;
+    const retryAt = new Date(Date.now() - (DETAILS_MAX_AGE_DAYS * 24 - RETRY_AFTER_HOURS) * 3600_000);
+    await ListingPart.updateOne({ storeId: store._id, itemId }, { $set: { detailsAt: retryAt, detailsError: String(e?.message ?? e).slice(0, 300) } });
+    return false;
+  }
+}
+
+/** Active listings that need a fresh full read: never read, read for an older title, or read long ago. */
+async function dueForDetails(store: StoreDocument, limit: number): Promise<string[]> {
+  if (limit <= 0) return [];
+  const old = new Date(Date.now() - DETAILS_MAX_AGE_DAYS * 86400_000);
+  const never = await ListingPart.find({ storeId: store._id, status: "active", detailsAt: null }).select("itemId").limit(limit).lean();
+  if (never.length >= limit) return never.map((p) => p.itemId);
+  const stale = await ListingPart.find({
+    storeId: store._id,
+    status: "active",
+    detailsAt: { $ne: null },
+    $or: [{ detailsAt: { $lt: old } }, { $expr: { $ne: ["$detailsTitle", "$title"] }, detailsError: "" }],
+  })
+    .sort({ detailsAt: 1 })
+    .select("itemId")
+    .limit(limit - never.length)
+    .lean();
+  return [...never, ...stale].map((p) => p.itemId);
+}
+
+export async function syncCatalog(ctx: SyncContext, perRun = DETAILS_PER_RUN): Promise<SyncResult> {
+  const { store } = ctx;
+  const indexed = await indexListings(store);
+  const fromSnapshots = await fillFromSnapshots(store);
+  let read = 0;
+  for (const itemId of await dueForDetails(store, perRun)) {
+    if (await loadDetails(store, ctx.clients.trading, itemId)) read++;
+  }
+  const [withDetails, active] = await Promise.all([
+    ListingPart.countDocuments({ storeId: store._id, status: "active", detailsAt: { $ne: null }, detailsError: "" }),
+    ListingPart.countDocuments({ storeId: store._id, status: "active" }),
+  ]);
+  const extra = [fromSnapshots && `${fromSnapshots} from saved snapshots`, read && `${read} read from eBay`].filter(Boolean).join(", ");
+  return { summary: `Master inventory: ${indexed} listings indexed, ${withDetails}/${active} active with fitment details${extra ? ` (${extra})` : ""}` };
+}

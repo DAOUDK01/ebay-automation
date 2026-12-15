@@ -1,0 +1,219 @@
+/** Master Inventory (all eBay accounts + vendors): API shapes and small helpers. */
+export type MatchKind = "exact" | "related" | "partial" | "keyword";
+export type Fits = "yes" | "likely" | "no" | "unknown";
+
+export interface ListingHit {
+  source: "ebay";
+  match: MatchKind;
+  via: string;
+  storeId: string;
+  storeName: string;
+  itemId: string;
+  title: string;
+  sku: string;
+  url: string;
+  imageUrl: string;
+  price: number;
+  currency: string;
+  quantity: number | null;
+  status: string;
+  condition: string;
+  brand: string;
+  partNumbers: string[];
+  compatCount: number;
+  detailsLoaded: boolean;
+  fits?: boolean | null;
+}
+
+export interface VendorHit {
+  source: "vendor";
+  match: MatchKind;
+  via: string;
+  vendorId: string;
+  vendorName: string;
+  leadTimeDays: number | null;
+  id: string;
+  partNumber: string;
+  altPartNumbers: string[];
+  title: string;
+  brand: string;
+  condition: string;
+  quantity: number | null;
+  inStock: boolean | null;
+  cost: number | null;
+  price: number | null;
+  location: string;
+  fitment: string;
+  vendorSku: string;
+  updatedAt: string;
+  fits?: boolean | null;
+}
+
+export interface Research {
+  partNumber: string;
+  result: null | {
+    part_name: string;
+    part_type: string;
+    brand: string;
+    origin: "oem" | "aftermarket" | "unknown";
+    interchange_numbers: { number: string; brand: string; source: string; confidence: string }[];
+    fitment: { years: string; make: string; model: string; notes: string; source: string; confidence: string }[];
+    customer_answer: string;
+    caution: string;
+    confidence: "low" | "medium" | "high";
+  };
+  references: { itemId: string; title: string; url: string; rowCount: number }[];
+  costUsd: number;
+  updatedAt: string;
+}
+
+export interface SearchResult {
+  query: string;
+  kind: "part_number" | "keywords";
+  normalized: string;
+  listings: ListingHit[];
+  vendorItems: VendorHit[];
+  availability: { ebayQuantity: number; ebayListings: number; vendorQuantity: number; vendorInStockNoCount: number; vendors: number };
+  compatibility: {
+    vehicles: { vehicle: string; years: string; count: number }[];
+    rowCount: number;
+    fromListings: number;
+    vendorText: { vendorName: string; partNumber: string; text: string }[];
+  };
+  vehicle: null | { text: string; fits: Fits; reason: string; matches: Record<string, string>[] };
+  research: Research | null;
+  missingDetails: number;
+}
+
+export interface StoreIndex {
+  id: string;
+  name: string;
+  listings: number;
+  active: number;
+  withDetails: number;
+  withFitment: number;
+  withPartNumber: number;
+  units: number;
+  updatedAt: string | null;
+}
+
+export interface MasterSummary {
+  stores: StoreIndex[];
+  vendors: number;
+  vendorItems: number;
+  claude: { spentUsd: number; budgetUsd: number };
+}
+
+export interface IndexedListing {
+  storeId: string;
+  storeName: string;
+  itemId: string;
+  title: string;
+  sku: string;
+  url: string;
+  imageUrl: string;
+  price: number;
+  currency: string;
+  quantity: number | null;
+  status: string;
+  condition: string;
+  partNumbers: string[];
+  compatCount: number;
+  detailsAt: string | null;
+  detailsError: string;
+}
+
+export interface Vendor {
+  id: string;
+  name: string;
+  contact: string;
+  notes: string;
+  leadTimeDays: number | null;
+  defaultCondition: string;
+  feed: { url: string; refreshHours: number; nextAt: string | null; lastError: string };
+  hasMapping: boolean;
+  lastImport: { at: string | null; fileName: string; mode: string; rows: number; items: number; skipped: number; removed: number };
+  itemCount: number;
+  createdAt: string;
+}
+
+export interface VendorItem {
+  id: string;
+  partNumber: string;
+  altPartNumbers: string[];
+  title: string;
+  brand: string;
+  condition: string;
+  quantity: number | null;
+  inStock: boolean | null;
+  cost: number | null;
+  price: number | null;
+  location: string;
+  fitment: string;
+  vendorSku: string;
+  notes: string;
+  extra: Record<string, string>;
+  updatedAt: string;
+}
+
+export const FIELDS = [
+  { key: "partNumber", label: "Part number", hint: "Required. The main number customers search for.", multi: false },
+  { key: "altPartNumbers", label: "Other part numbers", hint: "Interchange, OEM, superseded or cross-reference numbers.", multi: true },
+  { key: "title", label: "Description", hint: "", multi: false },
+  { key: "brand", label: "Brand", hint: "Part maker, not the vehicle make.", multi: false },
+  { key: "condition", label: "Condition", hint: "", multi: false },
+  { key: "quantity", label: "Quantity / in stock", hint: "Numbers, or yes/no.", multi: false },
+  { key: "cost", label: "Our cost", hint: "", multi: false },
+  { key: "price", label: "Retail price", hint: "", multi: false },
+  { key: "location", label: "Location", hint: "", multi: false },
+  { key: "fitment", label: "Fitment", hint: "Vehicle application text, or Year / Make / Model columns.", multi: true },
+  { key: "vendorSku", label: "Vendor SKU", hint: "", multi: false },
+  { key: "notes", label: "Notes", hint: "", multi: true },
+] as const;
+export type FieldKey = (typeof FIELDS)[number]["key"];
+export type Mapping = Partial<Record<FieldKey, number | number[]>>;
+
+export interface ImportPreview {
+  fileId: string;
+  fileName: string;
+  sheets: string[];
+  sheet: string;
+  headerRow: number;
+  headers: string[];
+  rows: string[][];
+  dataRowCount: number;
+  mapping: Mapping;
+  mappingFrom: "saved" | "guess" | "given";
+}
+
+export interface ImportResult {
+  rows: number;
+  items: number;
+  skipped: number;
+  removed: number;
+  skippedSamples: number[];
+}
+
+export const cols = (v: number | number[] | undefined) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+
+/** Send a file to the API as-is (not JSON). */
+export async function uploadFile<T>(path: string, file: File): Promise<T> {
+  const res = await fetch(`/api${path}?name=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+  const text = await res.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { error: text };
+  }
+  if (!res.ok) throw new Error(data?.error || `Upload failed (${res.status})`);
+  return data as T;
+}
+
+export const qtyText = (q: number | null, inStock?: boolean | null) =>
+  q !== null && q !== undefined ? String(q) : inStock === true ? "In stock" : inStock === false ? "0" : "—";

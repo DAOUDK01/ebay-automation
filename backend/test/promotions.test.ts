@@ -1,5 +1,6 @@
 /** Promotions module: payloads, sync, counts, and the confirm-gated write API. */
 process.env.JWT_SECRET = "test-secret";
+process.env.ALLOW_REGISTRATION = "true";
 process.env.ENCRYPTION_KEY = "test-key";
 
 import assert from "node:assert/strict";

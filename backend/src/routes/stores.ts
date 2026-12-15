@@ -10,6 +10,7 @@ import { Proposal } from "../models/Proposal";
 import { resolveSettings, Store, type StoreDocument } from "../models/Store";
 import { currentMonth, Usage } from "../models/Usage";
 import { cancelPending, enqueue } from "../services/jobs";
+import { purgeStoreData } from "../services/storeData";
 import { defaultDeps, getShippingPolicies } from "../services/pipeline";
 import { renderAplus } from "../lib/description";
 import { descriptionSchema, settingsSchema } from "./settingsSchema";
@@ -93,14 +94,10 @@ router.patch("/:id", async (req, res) => {
 
 router.delete("/:id", async (req, res) => {
   const store = await loadStore(req);
-  await Promise.all([
-    Listing.deleteMany({ storeId: store._id }),
-    Proposal.deleteMany({ storeId: store._id }),
-    Batch.deleteMany({ storeId: store._id }),
-    Job.deleteMany({ storeId: store._id }),
-    Usage.deleteMany({ storeId: store._id }),
-  ]);
+  await purgeStoreData(store._id);
   await store.deleteOne();
+  // again: a sync that was running may have saved more in between (the worker also cleans up after its job)
+  await purgeStoreData(store._id);
   res.json({ ok: true });
 });
 

@@ -1,5 +1,6 @@
 /** Instant messages: subscribe request, signature check, webhook, throttled trigger, status API. */
 process.env.JWT_SECRET = "test-secret";
+process.env.ALLOW_REGISTRATION = "true";
 process.env.ENCRYPTION_KEY = "test-key";
 
 import assert from "node:assert/strict";

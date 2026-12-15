@@ -68,6 +68,15 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
 
         {/* nav */}
         <nav className="flex-1 overflow-y-auto overflow-x-hidden py-3">
+          {storeId && (
+            <ul className="mb-4 space-y-0.5 px-2">
+              {GLOBAL_NAV.filter((i) => i.path !== "/stores").map((item) => (
+                <li key={item.label}>
+                  <NavLink item={item} href={item.path} active={pathname.startsWith(item.path)} mini={mini} />
+                </li>
+              ))}
+            </ul>
+          )}
           {storeId ? (
             STORE_NAV.map((section) => (
               <div key={section.title} className="mb-4">
@@ -91,7 +100,7 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
             <ul className="space-y-0.5 px-2">
               {GLOBAL_NAV.map((item) => (
                 <li key={item.label}>
-                  <NavLink item={item} href={item.path} active={pathname === item.path} mini={mini} />
+                  <NavLink item={item} href={item.path} active={pathname === item.path || pathname.startsWith(`${item.path}/`)} mini={mini} />
                 </li>
               ))}
             </ul>

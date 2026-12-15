@@ -19,6 +19,7 @@ import {
   Truck,
   Undo2,
   Wallet,
+  Warehouse,
   WandSparkles,
   type LucideIcon,
 } from "lucide-react";
@@ -87,7 +88,10 @@ export const STORE_NAV: NavSection[] = [
   },
 ];
 
-export const GLOBAL_NAV: NavItem[] = [{ label: "All stores", icon: Store, path: "/stores" }];
+export const GLOBAL_NAV: NavItem[] = [
+  { label: "All stores", icon: Store, path: "/stores" },
+  { label: "Master Inventory", icon: Warehouse, path: "/inventory", description: "Stock and fitment across all accounts and vendors" },
+];
 
 export const storeHref = (storeId: string, path: string) => `/stores/${storeId}${path ? `/${path}` : ""}`;
 

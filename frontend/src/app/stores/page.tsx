@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Store as StoreIcon } from "lucide-react";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { AppShell } from "@/components/AppShell";
 import { toast } from "@/components/toast";
@@ -37,6 +37,7 @@ function totals(stores: Store[]): Counts {
 
 function StoresInner() {
   const params = useSearchParams();
+  const router = useRouter();
   const { data, isLoading, mutate } = useSWR<{ stores: Store[] }>("/stores", fetcher, { refreshInterval: 15000 });
   const [connecting, setConnecting] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
@@ -50,6 +51,20 @@ function StoresInner() {
     if (wantsConnect) connect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantsConnect]);
+
+  // eBay sent the browser back through the API's own address: finish the connection as the signed-in user
+  const ebayCode = params.get("ebayCode");
+  const ebayState = params.get("ebayState");
+  const finishing = useRef(false); // the code works only once
+  useEffect(() => {
+    if (!ebayCode || !ebayState || finishing.current) return;
+    finishing.current = true;
+    setConnecting(true);
+    api<{ store: { id: string } }>("/ebay/exchange", { body: { code: ebayCode, state: ebayState } })
+      .then(({ store }) => router.replace(`/stores/${store.id}?connected=1`))
+      .catch((e: any) => router.replace(`/stores?ebayError=${encodeURIComponent(e.message)}`))
+      .finally(() => setConnecting(false));
+  }, [ebayCode, ebayState, router]);
 
   async function connect() {
     setConnecting(true);

@@ -1,5 +1,6 @@
 /** End-to-end: real MongoDB (in-memory) + real Express app, fake eBay + fake Claude. No network, no cost. */
 process.env.JWT_SECRET = "test-secret";
+process.env.ALLOW_REGISTRATION = "true";
 process.env.ENCRYPTION_KEY = "test-key";
 
 import assert from "node:assert/strict";

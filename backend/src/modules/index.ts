@@ -2,6 +2,7 @@
 import type { Express } from "express";
 import { requireAuth } from "../middleware/auth";
 import analytics from "./analytics";
+import catalog from "./catalog";
 import feedback from "./feedback";
 import finances from "./finances";
 import inventory from "./inventory";
@@ -12,7 +13,7 @@ import returns from "./returns";
 import shipping from "./shipping";
 import type { AccountModule, ModuleKey } from "./types";
 
-export const MODULES: AccountModule[] = [orders, returns, messages, feedback, finances, analytics, promotions, inventory, shipping];
+export const MODULES: AccountModule[] = [orders, returns, messages, feedback, finances, analytics, promotions, inventory, shipping, catalog];
 
 export const getModule = (key: ModuleKey) => MODULES.find((m) => m.key === key);
 

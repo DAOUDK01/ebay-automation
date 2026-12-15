@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { api } from "@/lib/api";
+import useSWR from "swr";
+import { api, fetcher } from "@/lib/api";
 import { Alert, Button } from "./ui";
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
@@ -12,6 +13,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  const { data: reg } = useSWR<{ open: boolean }>("/auth/registration", fetcher);
+  const closed = reg?.open === false;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -36,6 +40,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         </div>
         <form onSubmit={submit} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
           {error && <Alert>{error}</Alert>}
+          {mode === "register" && closed && <Alert>Sign-up is closed. Ask the owner of this app for access.</Alert>}
           {mode === "register" && (
             <div>
               <label className="label">Name</label>
@@ -57,13 +62,13 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               onChange={(e) => setPassword(e.target.value)}
             />
           </div>
-          <Button type="submit" loading={loading} className="w-full">
+          <Button type="submit" loading={loading} disabled={mode === "register" && closed} className="w-full">
             {mode === "login" ? "Sign in" : "Create account"}
           </Button>
         </form>
         <p className="mt-4 text-center text-sm text-slate-500">
           {mode === "login" ? (
-            <>
+            !closed && <>
               No account?{" "}
               <Link className="font-medium text-brand-600" href="/register">
                 Create one

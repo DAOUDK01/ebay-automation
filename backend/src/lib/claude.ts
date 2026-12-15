@@ -386,3 +386,33 @@ export async function suggestImprovements(
   const text = (resp.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   return { suggestion: JSON.parse(text) as ClaudeSuggestion, costUsd, inputTokens: Math.round(inputTokens), outputTokens };
 }
+
+/** A one-off structured answer from Claude (Master Inventory: column mapping, part research). */
+export async function askJson<T>(opts: {
+  system: string;
+  payload: unknown;
+  schema: Record<string, unknown>;
+  model: string;
+  effort: "low" | "medium" | "high";
+  inputPricePerMtok: number;
+  outputPricePerMtok: number;
+  maxTokens?: number;
+}): Promise<{ data: T; costUsd: number }> {
+  const request = {
+    model: opts.model,
+    max_tokens: opts.maxTokens ?? 8000,
+    output_config: { effort: opts.effort, format: { type: "json_schema", schema: opts.schema } },
+    system: [{ type: "text", text: opts.system, cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: JSON.stringify(opts.payload) }],
+  };
+  const resp: any = FALLBACK_MODELS.has(opts.model)
+    ? await getClient().beta.messages.create({ ...(request as any), betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" })
+    : await getClient().messages.create(request as any);
+  const u = resp.usage ?? {};
+  const input = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) * 1.25 + (u.cache_read_input_tokens ?? 0) * 0.1;
+  const costUsd = (input / 1e6) * opts.inputPricePerMtok + ((u.output_tokens ?? 0) / 1e6) * opts.outputPricePerMtok;
+  if (resp.stop_reason === "refusal") throw Object.assign(new Error("Claude declined this request"), { costUsd });
+  if (resp.stop_reason === "max_tokens") throw Object.assign(new Error("Claude's answer was cut off"), { costUsd });
+  const text = (resp.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
+  return { data: JSON.parse(text) as T, costUsd };
+}

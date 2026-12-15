@@ -160,7 +160,7 @@ export default function SettingsPage() {
   }
 
   async function disconnect() {
-    const ok = await confirmDialog(`Disconnect ${store.name}?\n\nThis deletes its listings, batches and history from this app (nothing on eBay changes).`, {
+    const ok = await confirmDialog(`Disconnect ${store.name}?\n\nThis permanently deletes everything this app saved for it: listings, batches, history, orders, messages, returns and finances (nothing on eBay changes).`, {
       danger: true,
       confirmLabel: "Disconnect",
     });
