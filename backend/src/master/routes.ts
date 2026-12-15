@@ -14,6 +14,7 @@ import { ImportChunk, ImportFile, ListingPart, masterSpend, Vendor, VendorItem, 
 import { normPn } from "./partNumbers";
 import { researchPart, suggestMappingWithClaude } from "./research";
 import { searchParts } from "./search";
+import { BULK_MAX, bulkLookup, margins, partsForVehicle, vehicleOptions } from "./tools";
 import { cleanMapping, dataRows, headersOf } from "./sheets";
 
 const uid = (req: Request) => new Types.ObjectId(req.userId!);
@@ -51,6 +52,7 @@ const vendorSchema = z.object({
   notes: z.string().max(2000).optional(),
   leadTimeDays: z.number().int().min(0).max(365).nullable().optional(),
   defaultCondition: z.string().max(60).optional(),
+  noQuantityMeans: z.enum(["in_stock", "unknown"]).optional(),
 });
 
 const sheetSchema = z.object({
@@ -58,9 +60,11 @@ const sheetSchema = z.object({
   feed: z.object({ url: z.union([httpsUrl, z.literal("")]), refreshHours: z.number().int().min(0).max(24 * 30) }).optional(),
 });
 
-const publicSheet = (s: any) => ({
+const publicSheet = (s: any, unmappedQuantity = "") => ({
   id: String(s._id),
   name: s.name,
+  /** a column that looks like stock / quantity but isn't mapped (so every row's stock is unknown) */
+  unmappedQuantity,
   feed: { url: s.feed?.url ?? "", refreshHours: s.feed?.refreshHours ?? 0, nextAt: s.feed?.nextAt ?? null, lastError: s.feed?.lastError ?? "" },
   hasMapping: !!s.mapping?.partNumber,
   lastImport: s.lastImport,
@@ -76,12 +80,24 @@ const publicVendor = (v: any, sheets?: any[]) => ({
   notes: v.notes,
   leadTimeDays: v.leadTimeDays,
   defaultCondition: v.defaultCondition,
+  noQuantityMeans: v.noQuantityMeans ?? "in_stock",
   itemCount: v.itemCount ?? 0,
   createdAt: v.createdAt,
-  ...(sheets ? { sheets: sheets.map(publicSheet) } : {}),
+  ...(sheets ? { sheets } : {}),
 });
 
-const fullVendor = async (v: any) => publicVendor(await Vendor.findById(v._id).lean(), await sheetsOf(v));
+/** sheets without a quantity column: does a column they kept unmapped look like one ("Stock Qty")? */
+async function unmappedQuantityOf(sheet: any): Promise<string> {
+  if (sheet.mapping?.quantity) return "";
+  const row: any = await VendorItem.findOne({ sheetId: sheet._id }).select("extra").lean();
+  return Object.keys(row?.extra ?? {}).find((k) => /qty|quantity|stock|available|on ?hand/i.test(k)) ?? "";
+}
+
+const fullVendor = async (v: any) => {
+  const sheets = await sheetsOf(v);
+  const pub = await Promise.all(sheets.map(async (s) => publicSheet(s, await unmappedQuantityOf(s))));
+  return publicVendor(await Vendor.findById(v._id).lean(), pub);
+};
 
 export function masterRouter() {
   const r = Router();
@@ -177,6 +193,37 @@ export function masterRouter() {
     const stores = await Store.find({ userId: uid(req) }).select("_id").lean();
     for (const s of stores) await enqueue(s._id, "account_sync", { modules: ["inventory", "catalog"], trigger: "manual" });
     res.status(202).json({ queued: stores.length });
+  });
+
+  // ------------------------------------------------------------ tools: by vehicle, bulk lookup, margins
+  r.get("/vehicle", async (req, res) => {
+    const s = (k: string) => String(req.query[k] ?? "").trim().slice(0, 60);
+    if (!s("make")) throw new HttpError(400, "Choose a make");
+    if (!s("model") && !s("part")) throw new HttpError(400, "Add a model or a part type, so the list isn't every part of the make");
+    res.json(await partsForVehicle(uid(req), { year: s("year"), make: s("make"), model: s("model"), part: s("part") }));
+  });
+
+  r.get("/vehicle/options", async (req, res) => {
+    res.json(await vehicleOptions(uid(req), req.query.make ? String(req.query.make).slice(0, 60) : undefined));
+  });
+
+  r.post("/bulk", async (req, res) => {
+    const { text } = parseBody(z.object({ text: z.string().max(200_000) }), req.body);
+    const out = await bulkLookup(uid(req), text);
+    if (!out.rows.length) throw new HttpError(400, "No part numbers found in the text");
+    res.json({ ...out, max: BULK_MAX });
+  });
+
+  r.get("/margins", async (req, res) => {
+    res.json(
+      await margins(uid(req), {
+        filter: String(req.query.filter ?? "all"),
+        sort: String(req.query.sort ?? "margin_pct"),
+        page: Number(req.query.page) || 1,
+        lowPct: req.query.lowPct ? Math.max(0, Math.min(90, Number(req.query.lowPct))) : undefined,
+        q: req.query.q ? String(req.query.q).slice(0, 100) : undefined,
+      }),
+    );
   });
 
   // ------------------------------------------------------------ vendors

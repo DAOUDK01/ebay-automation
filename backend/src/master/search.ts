@@ -6,6 +6,36 @@ import { Store } from "../models/Store";
 import { parseVehicle, rowFits, textFits } from "./fitmentCheck";
 import { ListingPart, PartResearch, Vendor, VendorItem } from "./models";
 import { isPartNumberLike, normPn } from "./partNumbers";
+import { makeRegex, MAKE_ALIASES, PART_SYNONYMS, partRegex } from "./synonyms";
+
+/** a vendor row counts as available: a quantity above 0, "in stock", or no stock info at a vendor whose sheet lists what it has */
+export const vendorRowInStock = (d: { quantity?: number | null; inStock?: boolean | null }, noQuantityMeans = "in_stock") =>
+  (d.quantity ?? 0) > 0 || d.inStock === true || (d.quantity == null && d.inStock == null && noQuantityMeans !== "unknown");
+
+/**
+ * Keyword search conditions: multi-word part names ("tail light") stay one unit and match every way of writing the
+ * part ("lamp, tail", "taillamp"); makes match their aliases ("chevy"); years are left to the vehicle check.
+ */
+export function keywordConditions(query: string): RegExp[] {
+  let rest = ` ${String(query ?? "").toLowerCase()} `;
+  const out: RegExp[] = [];
+  const forms = Object.entries(PART_SYNONYMS)
+    .flatMap(([canon, list]) => [canon, ...list])
+    .filter((f) => f.length >= 3)
+    .sort((a, b) => b.length - a.length);
+  for (const f of forms) {
+    const rx = new RegExp(`(^|[^a-z\\u0600-\\u06ff])${esc(f).replace(/\\? /g, "[\\s-]?")}s?(?=[^a-z\\u0600-\\u06ff]|$)`, "i");
+    if (rx.test(rest)) {
+      out.push(partRegex([f])!);
+      rest = rest.replace(rx, "$1 ");
+    }
+  }
+  for (const w of rest.split(/[\s,]+/).filter((x) => x.length >= 2).slice(0, 6)) {
+    if (/^(19|20)\d\d$/.test(w)) continue; // years: the vehicle check / fitment decides
+    out.push(MAKE_ALIASES[w] ? makeRegex(w)! : new RegExp(`(?:^|[^a-z0-9])${esc(w)}`, "i"));
+  }
+  return out;
+}
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const LIMIT = 60;
@@ -97,7 +127,7 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
   const stores = await Store.find({ userId }).select("_id name ebayUserId").lean();
   const storeName = new Map(stores.map((s) => [String(s._id), s.name || s.ebayUserId]));
   const storeIds = stores.map((s) => s._id);
-  const vendors = await Vendor.find({ userId }).select("_id name leadTimeDays").lean();
+  const vendors = await Vendor.find({ userId }).select("_id name leadTimeDays noQuantityMeans").lean();
   const vendorOf = new Map(vendors.map((v) => [String(v._id), v]));
   const L = (filter: Record<string, unknown>) => ListingPart.find({ storeId: { $in: storeIds }, ...filter }).sort({ status: 1, quantity: -1 }).limit(LIMIT).lean();
   const V = (filter: Record<string, unknown>) => VendorItem.find({ userId, ...filter }).limit(LIMIT).lean();
@@ -125,6 +155,16 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
       const pick = (pns: string[]) => pns.find((p) => rel.includes(p)) ?? "";
       addL(await L({ partNumbers: { $in: rel } }), "related", (d) => pick(d.partNumbers));
       addV(await V({ partNumbers: { $in: rel } }), "related", (d) => pick(d.partNumbers));
+      // second step: numbers those rows add (A = B on one listing, B = C on a vendor row -> A = C)
+      const known = new Set([norm, ...rel]);
+      const hop2 = [...new Set([...listings.values(), ...items.values()].flatMap((x) => (x.doc.partNumbers ?? []) as string[]))]
+        .filter((n) => n.length >= 5 && !known.has(n))
+        .slice(0, 40);
+      if (hop2.length) {
+        const pick2 = (pns: string[]) => pns.find((p) => hop2.includes(p)) ?? "";
+        addL(await L({ partNumbers: { $in: hop2 } }), "related", (d) => pick2(d.partNumbers));
+        addV(await V({ partNumbers: { $in: hop2 } }), "related", (d) => pick2(d.partNumbers));
+      }
     }
     // nothing under this exact number: numbers that start with it ("12345" -> "12345A")
     if (!listings.size && !items.size && norm.length >= 5) {
@@ -134,11 +174,11 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
     }
   }
   if (kind === "keywords" || (!listings.size && !items.size)) {
-    const words = query.split(/\s+/).filter((w) => w.length >= 2).slice(0, 6);
-    if (words.length) {
-      const all = (field: string) => ({ $and: words.map((w) => ({ [field]: { $regex: esc(w), $options: "i" } })) });
-      addL(await L(all("title")), "keyword", () => "");
-      addV(await V({ $or: [all("title"), all("fitment")] }), "keyword", () => "");
+    const conds = keywordConditions(query);
+    if (conds.length) {
+      // listings: in the title, or (makes / models) in the eBay fitment table; vendor rows: in the title or fitment text
+      addL(await L({ $and: conds.map((rx) => ({ $or: [{ title: rx }, { "compat.Make": rx }, { "compat.Model": rx }] })) }), "keyword", () => "");
+      addV(await V({ $and: conds.map((rx) => ({ $or: [{ title: rx }, { fitment: rx }] })) }), "keyword", () => "");
     }
   }
 
@@ -181,7 +221,7 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
       brand: d.brand,
       condition: d.condition,
       quantity: d.quantity,
-      inStock: d.inStock,
+      inStock: vendorRowInStock(d, v?.noQuantityMeans),
       cost: d.cost,
       price: d.price,
       location: d.location,

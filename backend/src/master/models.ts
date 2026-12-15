@@ -17,6 +17,11 @@ const vendorSchema = new Schema(
     leadTimeDays: { type: Number, default: null },
     /** used when a row has no condition column/value */
     defaultCondition: { type: String, default: "" },
+    /**
+     * rows with no quantity / in-stock value: "in_stock" = the sheet lists what the vendor has (e.g. parts of donor
+     * cars in their yard), "unknown" = don't count them as available
+     */
+    noQuantityMeans: { type: String, enum: ["in_stock", "unknown"], default: "in_stock" },
     // mapping / headerRow / sheetName / feed / lastImport below are from before vendors had several sheets:
     // read once to create the vendor's first VendorSheet (legacySheet in imports.ts), not written any more.
     /** column mapping by header name + where the header is, reused for the next file / feed refresh */

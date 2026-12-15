@@ -156,16 +156,28 @@ export default function VendorPage() {
 }
 
 function VendorInfo({ vendor, onSaved }: { vendor: Vendor; onSaved: (v: Vendor) => void }) {
-  const [f, setF] = useState({ name: vendor.name, contact: vendor.contact, notes: vendor.notes, lead: vendor.leadTimeDays?.toString() ?? "", cond: vendor.defaultCondition });
+  const [f, setF] = useState({
+    name: vendor.name,
+    contact: vendor.contact,
+    notes: vendor.notes,
+    lead: vendor.leadTimeDays?.toString() ?? "",
+    cond: vendor.defaultCondition,
+    noQty: vendor.noQuantityMeans ?? "in_stock",
+  });
   const [saving, setSaving] = useState(false);
   const dirty =
-    f.name !== vendor.name || f.contact !== vendor.contact || f.notes !== vendor.notes || f.lead !== (vendor.leadTimeDays?.toString() ?? "") || f.cond !== vendor.defaultCondition;
+    f.name !== vendor.name ||
+    f.contact !== vendor.contact ||
+    f.notes !== vendor.notes ||
+    f.lead !== (vendor.leadTimeDays?.toString() ?? "") ||
+    f.cond !== vendor.defaultCondition ||
+    f.noQty !== (vendor.noQuantityMeans ?? "in_stock");
   async function save() {
     setSaving(true);
     try {
       const { vendor: nv } = await api<{ vendor: Vendor }>(`/master/vendors/${vendor.id}`, {
         method: "PATCH",
-        body: { name: f.name, contact: f.contact, notes: f.notes, leadTimeDays: f.lead.trim() ? Number(f.lead) : null, defaultCondition: f.cond },
+        body: { name: f.name, contact: f.contact, notes: f.notes, leadTimeDays: f.lead.trim() ? Number(f.lead) : null, defaultCondition: f.cond, noQuantityMeans: f.noQty },
       });
       onSaved(nv);
       toast.success("Saved");
@@ -203,7 +215,15 @@ function VendorInfo({ vendor, onSaved }: { vendor: Vendor; onSaved: (v: Vendor) 
           <label className="label">Condition if the sheet has none</label>
           <input className="input" placeholder="e.g. New" value={f.cond} onChange={(e) => setF({ ...f, cond: e.target.value })} />
         </div>
-        <div className="md:col-span-4">
+        <div className="md:col-span-2">
+          <label className="label">Rows without a quantity</label>
+          <select className="input" value={f.noQty} onChange={(e) => setF({ ...f, noQty: e.target.value as "in_stock" | "unknown" })}>
+            <option value="in_stock">Count as in stock (the sheet lists what they have)</option>
+            <option value="unknown">Stock unknown (don&apos;t count them as available)</option>
+          </select>
+          <p className="mt-0.5 text-xs text-slate-400">E.g. parts of donor cars in a yard have no quantity column but are available.</p>
+        </div>
+        <div className="md:col-span-2">
           <label className="label">Notes</label>
           <textarea className="input" rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
         </div>
@@ -405,6 +425,14 @@ function SheetRow({
               <RefreshCw className="h-3.5 w-3.5" /> Refresh now
             </Button>
             {sheet.feed.nextAt && sheet.feed.refreshHours > 0 && <span className="text-xs text-slate-500">next: {dateTime(sheet.feed.nextAt)}</span>}
+          </div>
+        )}
+        {sheet.unmappedQuantity && (
+          <div className="mt-2">
+            <Alert kind="warning">
+              The column <b>&quot;{sheet.unmappedQuantity}&quot;</b> looks like stock but isn&apos;t used, so this sheet&apos;s quantities are unknown. Use{" "}
+              <b>Upload new version</b> (or Refresh) and map it to &quot;Quantity / in stock&quot;.
+            </Alert>
           </div>
         )}
         {sheet.feed.lastError && (

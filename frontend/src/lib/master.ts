@@ -139,6 +139,8 @@ export interface VendorSheet {
   name: string;
   feed: { url: string; refreshHours: number; nextAt: string | null; lastError: string };
   hasMapping: boolean;
+  /** a column that looks like stock / quantity but isn't mapped */
+  unmappedQuantity?: string;
   lastImport: LastImport;
   itemCount: number;
   createdAt: string;
@@ -151,6 +153,8 @@ export interface Vendor {
   notes: string;
   leadTimeDays: number | null;
   defaultCondition: string;
+  /** rows with no quantity: count as in stock (the sheet lists what they have) or unknown */
+  noQuantityMeans: "in_stock" | "unknown";
   itemCount: number;
   createdAt: string;
   /** on the vendor page */
@@ -249,3 +253,26 @@ export async function uploadFile<T>(path: string, file: File, query: Record<stri
 
 export const qtyText = (q: number | null, inStock?: boolean | null) =>
   q !== null && q !== undefined ? String(q) : inStock === true ? "In stock" : inStock === false ? "0" : "—";
+
+/** Download rows as a CSV file (opens in Excel / Google Sheets). The first row is the header. */
+export function downloadCsv(fileName: string, rows: (string | number | null | undefined)[][]) {
+  const cell = (v: string | number | null | undefined) => {
+    const s = v === null || v === undefined ? "" : String(v);
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  // BOM so Excel reads non-English text (Arabic names) correctly
+  const blob = new Blob(["﻿" + rows.map((r) => r.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement("a"), { href: url, download: fileName });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export const PART_TYPES = [
+  "headlight", "tail light", "fog light", "side mirror", "bumper", "grille", "fender", "hood", "door", "trunk", "windshield",
+  "gearbox", "engine", "radiator", "condenser", "ac compressor", "alternator", "starter", "fuel pump", "water pump",
+  "brake pads", "brake rotor", "brake caliper", "control arm", "shock absorber", "axle", "steering rack", "dashboard",
+  "instrument cluster", "ecu", "airbag", "seat", "window regulator", "wheel", "exhaust", "turbo",
+];

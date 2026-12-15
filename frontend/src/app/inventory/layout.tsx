@@ -3,10 +3,13 @@ import { Warehouse } from "lucide-react";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
-import { TabLink } from "@/components/ui";
+import { PageHeader, TabLink, Tabs } from "@/components/ui";
 
 const TABS = [
   { href: "/inventory", label: "Search parts" },
+  { href: "/inventory/vehicle", label: "By vehicle" },
+  { href: "/inventory/bulk", label: "Bulk lookup" },
+  { href: "/inventory/margins", label: "Price & margin" },
   { href: "/inventory/listings", label: "eBay listings" },
   { href: "/inventory/vendors", label: "Vendors" },
 ];
@@ -16,22 +19,19 @@ export default function MasterInventoryLayout({ children }: { children: ReactNod
   const active = (href: string) => (href === "/inventory" ? pathname === href : pathname.startsWith(href));
   return (
     <AppShell header={<span className="text-sm font-medium text-slate-900">Master Inventory</span>}>
-      <div className="mb-4 flex items-start gap-3">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
-          <Warehouse className="h-5 w-5" />
-        </span>
-        <div>
-          <h1 className="text-xl font-semibold text-slate-900">Master Inventory</h1>
-          <p className="text-sm text-slate-500">Look up a part number: what we have, where it is, and what it fits, across every eBay account and vendor.</p>
-        </div>
-      </div>
-      <div className="mb-6 flex gap-1 overflow-x-auto border-b border-slate-200">
+      <PageHeader
+        icon={Warehouse}
+        title="Master Inventory"
+        description="What we have, where it is, what it fits and what it costs, across every eBay account and vendor."
+        className="mb-4"
+      />
+      <Tabs className="mb-6">
         {TABS.map((t) => (
           <TabLink key={t.href} href={t.href} active={active(t.href)}>
             {t.label}
           </TabLink>
         ))}
-      </div>
+      </Tabs>
       {children}
     </AppShell>
   );

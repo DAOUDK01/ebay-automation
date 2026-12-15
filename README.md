@@ -88,6 +88,13 @@ Once you trust the results, switch on the **Automatic runner**. Switch to **auto
 - **Matching:** dashes and spaces don't matter. Interchange numbers on listings, on vendor rows or from research find the same part under other numbers.
 - **Research** (for numbers we don't have data on): reads up to 8 other eBay listings of the number and asks Claude what the part is, its interchange numbers and fitment. Each fact is labeled with its source. Results are cached for 30 days, and spending is capped by `MASTER_CLAUDE_BUDGET_USD` (per user per month).
 - **Copy answer for customer:** stock and fitment in a few sentences, ready to paste.
+- **By vehicle:** Year / Make / Model (and optionally a part type) lists everything we have for that car: listings whose eBay fitment table or title names it, and vendor rows whose fitment text or title does. Parts listed for other years are left out; results are grouped by part type and can be exported to CSV.
+- **Bulk lookup:** paste or load a list of part numbers (up to 500) and get one table: eBay stock and price, the cheapest vendor, its cost and the margin. Exports to CSV.
+- **Price & margin:** every active listing next to the cheapest vendor cost for the same part number, with listings below cost and thin margins flagged.
+
+**Cross-compatibility:** part names match every way of writing them ("headlight" = "head lamp" = "Lamp, head"; "gearbox" = "transmission"; some Arabic names), makes match their aliases (Chevy, VW, Merc), customers' model names are reduced to the main word ("Golf 7" -> "Golf"), year ranges include open ones ("2016+", "2018-on"), an engine size given by the customer must match the eBay row, and interchange numbers are followed two steps (A = B on a listing, B = C at a vendor). The vocabulary lives in `backend/src/master/synonyms.ts`.
+
+**Vendors without quantities:** each vendor has a "Rows without a quantity" setting. "Count as in stock" (the default) is for sheets that list what the vendor has, like parts of donor cars; a sheet with an unmapped stock-like column ("Stock Qty") is flagged on the vendor page.
 
 **eBay listings** are indexed by the background account sync. Stock comes from the Inventory module. Part numbers and fitment come from reading each listing in full, `CATALOG_DETAILS_PER_RUN` listings per account per sync (default 40, to stay inside eBay's daily call limit). Listings the optimizer already read are filled in for free.
 

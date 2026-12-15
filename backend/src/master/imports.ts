@@ -38,6 +38,7 @@ export async function legacySheet(vendor: VendorDoc | any): Promise<void> {
     itemCount: vendor.itemCount ?? 0,
   });
   await VendorItem.updateMany({ vendorId: vendor._id, sheetId: null }, { $set: { sheetId: sheet._id } });
+  await recount(vendor._id, sheet._id); // the vendor's stored count may be out of date
 }
 
 export async function sheetsOf(vendor: VendorDoc | any) {
