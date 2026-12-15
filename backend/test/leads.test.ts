@@ -12,7 +12,7 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../src/app";
 import { encrypt } from "../src/lib/crypto";
 import { EXTRACT_PROMPT, findPartNumbers, findVins } from "../src/leads/extract";
-import { MATCH_PROMPT } from "../src/leads/match";
+import { MATCH_PROMPT, modelWord } from "../src/leads/match";
 import { Lead, LeadMessage } from "../src/leads/models";
 import { analyzeDueLeads } from "../src/leads/process";
 import { ListingPart, Vendor, VendorItem } from "../src/master/models";
@@ -124,6 +124,12 @@ test("part numbers and VINs read from chat text", () => {
   assert.deepEqual(findPartNumbers("my car is a 2017 honda, call me at 12:30, budget 150.00, years 2016-2018"), []);
   assert.deepEqual(findVins("vin WATAGDFESFD001525 thanks"), ["WATAGDFESFD001525"]);
   assert.deepEqual(findPartNumbers("vin WATAGDFESFD001525"), [], "a VIN isn't a part number");
+  assert.deepEqual(findPartNumbers("Hi PartsBazar360! I need a headlight"), [], "the shop's name isn't a part number");
+  assert.deepEqual(findPartNumbers("55401-48150-C0 and HO2502165"), ["55401-48150-C0", "HO2502165"]);
+  assert.equal(modelWord("Golf 7"), "Golf");
+  assert.equal(modelWord("Civic EX"), "Civic");
+  assert.equal(modelWord("Land Cruiser 200"), "Land Cruiser");
+  assert.equal(modelWord("RAV4"), "RAV4");
 });
 
 test("settings: webhook address per user, WATI account for chat links, team", async () => {
@@ -227,6 +233,22 @@ test("team corrections stay: edited fields are checked again and not overwritten
   assert.equal(after.car.make, "Nissan");
   assert.equal(after.car.model, "Sunny");
   assert.deepEqual(after.edited.sort(), ["make", "model", "partDescription", "year"]);
+});
+
+test("customers' model names: 'Golf 7' finds 'Volkswagen Golf' listings; a part without a car is grey, not red", async () => {
+  extractAnswer = (t) => (t.includes("golf") ? { make: "Volkswagen", model: "Golf 7", year: "2016", partDescription: "headlight", searchTerms: ["headlight"] } : { partDescription: "gearbox", searchTerms: ["gearbox"] });
+  matchAnswer = (c) => ({ summary: "", matches: c.map((x) => ({ id: x.id, confidence: "medium", reason: "year?" })) });
+  const store = await Store.findOne({ userId });
+  await ListingPart.create({ userId, storeId: store!._id, itemId: "444", title: "2017-2018 Volkswagen Golf Alltrack Headlight Assembly 5H1941036", price: 300, quantity: 1, status: "active", compat: [] });
+  await post(wati({ id: "golf1", waId: "15550000020", text: "headlight for my golf 7 2016" }));
+  await post(wati({ id: "gb1", waId: "15550000021", text: "gearbox please" }));
+  await analyzeNow();
+  const golf: any = await Lead.findOne({ waId: "15550000020" }).lean();
+  assert.equal(golf.availability, "possible");
+  assert.match(golf.ai.matches[0].title, /Golf Alltrack Headlight/);
+  const gb: any = await Lead.findOne({ waId: "15550000021" }).lean();
+  assert.equal(gb.availability, "unknown");
+  assert.match(gb.ai.summary, /not for which car/);
 });
 
 test("Claude off: part numbers still matched exactly; greetings stay grey; manual leads analysed at once", async () => {

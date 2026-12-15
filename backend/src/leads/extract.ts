@@ -21,6 +21,7 @@ export function findPartNumbers(text: string): string[] {
   return dedupe(
     out.filter((p) => {
       if (!isPartNumberLike(p) || vins.has(normPn(p))) return false;
+      if (/[A-Z]{5,}/i.test(p)) return false; // a word with a number ("PartsBazar360", "Model2015"), not a part number
       if (/^(19|20)\d\d[-.](19|20)?\d\d$/.test(p)) return false; // year range
       if (/^\d+[.,]\d{1,2}$/.test(p)) return false; // a price
       if (/^\d{1,2}[-.]\d{1,2}[-.]\d{2,4}$/.test(p)) return false; // a date

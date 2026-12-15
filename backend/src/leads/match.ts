@@ -17,6 +17,17 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** "head lamp" also finds "headlamp" / "head-lamp" / "head lamps" */
 const termRx = (t: string) => new RegExp(t.trim().split(/\s+/).map(esc).join("[\\s-]?") + "s?", "i");
 const wordRx = (w: string) => new RegExp(`\\b${esc(w.trim())}`, "i");
+/**
+ * The model's main word: "Golf 7" -> "Golf", "Civic EX" -> "Civic", "F-150" -> "F-150", "Land Cruiser" -> "Land Cruiser".
+ * Customers add generations and trims that listing titles don't have.
+ */
+export function modelWord(model: string): string {
+  const words = String(model ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "";
+  // two-word model names stay whole
+  if (words.length >= 2 && /^(land|range|grand|santa|town|model|mini|rav|cr|hr|x|e|c|s|g)$/i.test(words[0]) && !/^\d+$/.test(words[1])) return `${words[0]} ${words[1]}`;
+  return words[0];
+}
 
 export interface Candidate {
   id: string;
@@ -87,15 +98,16 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
 
   // 2. described parts: this car + the part's words in the title
   const terms = req.searchTerms.filter((t) => t.length >= 3).slice(0, 8);
-  if (terms.length && (req.make || req.model)) {
+  const model = modelWord(req.model);
+  if (terms.length && (req.make || model)) {
     const stores = await Store.find({ userId }).select("_id name ebayUserId").lean();
     const storeName = new Map(stores.map((s) => [String(s._id), s.name || s.ebayUserId]));
     const car: Record<string, unknown>[] = [];
     const compat: Record<string, unknown> = {};
     if (req.make) compat.Make = { $regex: esc(req.make), $options: "i" };
-    if (req.model) compat.Model = { $regex: esc(req.model), $options: "i" };
+    if (model) compat.Model = { $regex: esc(model), $options: "i" };
     car.push({ compat: { $elemMatch: compat } });
-    car.push({ $and: [req.make, req.model].filter(Boolean).map((w) => ({ title: wordRx(w) })) });
+    car.push({ $and: [req.make, model].filter(Boolean).map((w) => ({ title: wordRx(w) })) });
     const listings = await ListingPart.find({
       storeId: { $in: stores.map((s) => s._id) },
       status: "active",
@@ -105,10 +117,10 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
       .limit(25)
       .lean();
     for (const l of listings as any[]) {
-      const ft = fitText(l.compat, req.make, req.model);
+      const ft = fitText(l.compat, req.make, model);
       let yearOk: boolean | null = null;
       if (year) {
-        const rows = (l.compat ?? []).filter((r: any) => (!req.make || wordRx(req.make).test(r.Make ?? "")) && (!req.model || wordRx(req.model).test(r.Model ?? "")));
+        const rows = (l.compat ?? []).filter((r: any) => (!req.make || wordRx(req.make).test(r.Make ?? "")) && (!model || wordRx(model).test(r.Model ?? "")));
         if (rows.length) yearOk = rows.some((r: any) => Number(r.Year) === year);
         else {
           const spans = yearSpans(l.title);
@@ -121,7 +133,7 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
         partNumbers: l.partNumbersRaw?.length ? l.partNumbersRaw : l.partNumbers, fitment: ft, yearOk,
       });
     }
-    const carText = [req.make, req.model].filter(Boolean);
+    const carText = [req.make, model].filter(Boolean);
     const items = await VendorItem.find({
       userId,
       $and: [
@@ -194,8 +206,12 @@ export function availabilityOf(matches: MatchResult["matches"]): Availability {
 }
 
 export async function matchInventory(userId: Types.ObjectId | string, req: Request, messages: string, useClaude = true): Promise<MatchResult> {
-  const known = req.partNumbers.length > 0 || !!req.partDescription;
-  if (!known) return { availability: "unknown", summary: "", matches: [], costUsd: 0, error: "" };
+  // a described part can only be looked up for a known car
+  const describedOnly = !req.partNumbers.length;
+  if (describedOnly && !req.partDescription) return { availability: "unknown", summary: "", matches: [], costUsd: 0, error: "" };
+  if (describedOnly && !req.make && !req.model) {
+    return { availability: "unknown", summary: `Asked for ${req.partDescription}, but not for which car: ask the make, model and year (or the VIN).`, matches: [], costUsd: 0, error: "" };
+  }
   const candidates = await findCandidates(userId, req);
   if (!candidates.length) {
     const what = req.partNumbers.length ? req.partNumbers.join(", ") : req.partDescription;
