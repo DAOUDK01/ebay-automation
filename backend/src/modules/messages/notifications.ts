@@ -76,21 +76,30 @@ export async function subscribe(storeId: Types.ObjectId, trading: Pick<TradingCl
   }
   // the keyset's current main URL: "" = none set, null = couldn't read it (then leave it alone)
   let appUrl: string | null = null;
+  let readError = "";
   try {
     const prefs = await trading.call("GetNotificationPreferences", "<PreferenceLevel>Application</PreferenceLevel>", 1);
     appUrl = txt(prefs?.ApplicationDeliveryPreferences?.ApplicationURL).trim();
-  } catch {
+  } catch (e: any) {
     // not fatal: try the subscription anyway
+    readError = String(e?.message ?? e).slice(0, 200);
   }
-  const setAppUrl = appUrl === "";
+  let setAppUrl = appUrl === "";
   try {
-    await trading.call("SetNotificationPreferences", buildSubscribeXml(url, setAppUrl), 1);
+    try {
+      await trading.call("SetNotificationPreferences", buildSubscribeXml(url, setAppUrl), 1);
+    } catch (e: any) {
+      // 21546 = eBay wants a main URL, i.e. the keyset has none: nothing of another app's to keep
+      if (setAppUrl || !/\[21546\]/.test(String(e?.message ?? e))) throw e;
+      setAppUrl = true;
+      await trading.call("SetNotificationPreferences", buildSubscribeXml(url, true), 1);
+    }
     await MessageNotify.updateOne({ storeId }, { $set: { enabledAt: now, url, error: "", lastAttemptAt: now } }, { upsert: true });
     return { ok: true, error: "" };
   } catch (e: any) {
     const error = String(e?.message ?? e).slice(0, 400);
-    const main = appUrl === null ? "unreadable" : appUrl ? "set" : "none, sent ours";
-    logger.warn(`instant messages: subscribe failed for ${storeId} (keyset main URL: ${main}): ${error}`);
+    const main = appUrl === null ? `unreadable (${readError})` : appUrl ? "set" : "none";
+    logger.warn(`instant messages: subscribe failed for ${storeId} (keyset main URL: ${main}; sent ours: ${setAppUrl}): ${error}`);
     await MessageNotify.updateOne({ storeId }, { $set: { error, lastAttemptAt: now, url } }, { upsert: true });
     return { ok: false, error };
   }

@@ -155,6 +155,30 @@ test("subscribe: keyset without a main URL gets ours (eBay error 21546 otherwise
   assert.match(t.calls[1].xml, /<DeliveryURLName>listing_optimizer_messages<\/DeliveryURLName><\/ApplicationDeliveryPreferences>|<\/ApplicationDeliveryPreferences><DeliveryURLName>/);
 });
 
+test("subscribe: settings unreadable + eBay error 21546 -> retried once with our main URL", async () => {
+  const store = await makeStore(undefined, "unreadable_prefs_seller");
+  const calls: { name: string; xml: string }[] = [];
+  const t = {
+    async call(name: string, xml: string) {
+      calls.push({ name, xml });
+      if (name === "GetNotificationPreferences") throw new Error("GetNotificationPreferences failed: [12345] no preferences");
+      if (!/<ApplicationURL>/.test(xml)) throw new Error("SetNotificationPreferences failed: [21546] Preference DeliveryURL is required, please provide it in your request.");
+      return { Ack: "Success" };
+    },
+  };
+  assert.equal((await subscribe(store._id, t, "https://app.example.com/api/ebay/notifications")).ok, true);
+  assert.deepEqual(calls.map((c) => c.name), ["GetNotificationPreferences", "SetNotificationPreferences", "SetNotificationPreferences"]);
+  assert.doesNotMatch(calls[1].xml, /ApplicationURL/, "first try leaves the main URL alone");
+  assert.match(calls[2].xml, /<ApplicationURL>https:\/\/app\.example\.com\/api\/ebay\/notifications<\/ApplicationURL>/);
+  assert.equal((await MessageNotify.findOne({ storeId: store._id }).lean())?.error, "");
+
+  // any other eBay error is not retried
+  const other: string[] = [];
+  const t2 = { async call(name: string) { other.push(name); throw new Error("SetNotificationPreferences failed: [999] nope"); } };
+  assert.equal((await subscribe(store._id, t2, "https://app.example.com/api/ebay/notifications")).ok, false);
+  assert.deepEqual(other, ["GetNotificationPreferences", "SetNotificationPreferences"]);
+});
+
 test("subscribe / ensureSubscribed: https only, saves outcome, resubscribes on URL change, retries errors daily", async () => {
   const store = await makeStore(undefined, "sub_test_seller");
 
