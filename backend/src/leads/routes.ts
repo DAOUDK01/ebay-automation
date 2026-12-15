@@ -4,14 +4,11 @@ import { Router, type Request } from "express";
 import { Types } from "mongoose";
 import { z } from "zod";
 import { env } from "../config/env";
-import { encrypt } from "../lib/crypto";
 import { logger } from "../lib/logger";
 import { HttpError, parseBody } from "../middleware/error";
-import { User } from "../models/User";
 import { dedupe, isPartNumberLike } from "../master/partNumbers";
 import { AVAILABILITY, Lead, LEAD_STATUSES, LeadMessage, WatiSettings } from "./models";
-import { checkLead, ingestMessage, suggestedReply } from "./process";
-import { cleanEndpoint, sendSessionMessage, WatiError } from "./wati";
+import { analyzeLead, ingestMessage } from "./process";
 
 const uid = (req: Request) => new Types.ObjectId(req.userId!);
 const oid = (v: unknown) => {
@@ -21,12 +18,14 @@ const oid = (v: unknown) => {
 };
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const newKey = () => randomBytes(24).toString("hex");
-const DAY = 24 * 3600_000;
 
 export function webhookUrl(key: string) {
   const base = env.publicApiUrl || `${env.frontendUrl.replace(/\/+$/, "")}/api`;
   return `${base}/wati/webhook/${key}`;
 }
+
+/** "https://live-mt-server.wati.io/10253005" -> "10253005" (the WATI account, for links to its chats) */
+export const watiAccount = (endpoint: string) => /\/(\d{4,})\/?$/.exec(String(endpoint ?? "").trim())?.[1] ?? "";
 
 async function settingsFor(userId: Types.ObjectId) {
   return (
@@ -36,10 +35,8 @@ async function settingsFor(userId: Types.ObjectId) {
 }
 
 const publicSettings = (s: any) => ({
-  connected: !!(s.endpoint && s.tokenEnc),
-  endpoint: s.endpoint,
-  hasToken: !!s.tokenEnc,
   webhookUrl: webhookUrl(s.webhookKey),
+  watiAccount: watiAccount(s.endpoint),
   team: s.team ?? [],
   unavailableAssignee: s.unavailableAssignee ?? "",
   useClaude: s.useClaude !== false,
@@ -47,25 +44,26 @@ const publicSettings = (s: any) => ({
   lastError: s.lastError,
 });
 
-const publicLead = (l: any) => ({
+const publicLead = (l: any, account = "") => ({
   id: String(l._id),
   waId: l.waId,
   name: l.name,
   source: l.source,
   status: l.status,
   availability: l.availability,
-  partNumbers: l.partNumbers,
+  car: { make: l.car?.make ?? "", model: l.car?.model ?? "", year: l.car?.year ?? "", vin: l.car?.vin ?? "" },
   vehicle: l.vehicle,
   partDescription: l.partDescription,
-  checks: l.checks,
+  partNumbers: l.partNumbers,
+  ai: { summary: l.ai?.summary ?? "", matches: l.ai?.matches ?? [], checkedAt: l.ai?.checkedAt ?? null, error: l.ai?.error ?? "" },
+  analyzing: !!l.analyzeAfter,
   assignee: l.assignee,
   notes: l.notes,
   lastMessage: l.lastMessage,
   lastMessageAt: l.lastMessageAt,
-  lastInboundAt: l.lastInboundAt,
   unread: l.unread,
-  checkedAt: l.checkedAt,
   extractError: l.extractError,
+  watiLink: account && l.conversationId ? `https://live.wati.io/${account}/teamInbox/${l.conversationId}` : "",
   createdAt: l.createdAt,
 });
 
@@ -84,11 +82,15 @@ export function watiWebhookRouter() {
     if (event !== "message" || b.owner === true || !b.waId) return;
     try {
       const at = b.timestamp && /^\d+$/.test(String(b.timestamp)) ? new Date(Number(b.timestamp) * 1000) : b.created ? new Date(b.created) : new Date();
-      await ingestMessage(
-        st.userId,
-        { waMessageId: String(b.id ?? b.whatsappMessageId ?? ""), waId: String(b.waId), name: String(b.senderName ?? ""), text: String(b.text ?? ""), type: String(b.type ?? "text"), at },
-        st.useClaude !== false,
-      );
+      await ingestMessage(st.userId, {
+        waMessageId: String(b.id ?? b.whatsappMessageId ?? ""),
+        waId: String(b.waId),
+        name: String(b.senderName ?? ""),
+        text: String(b.text ?? ""),
+        type: String(b.type ?? "text"),
+        conversationId: String(b.conversationId ?? ""),
+        at,
+      });
       await WatiSettings.updateOne({ _id: st._id }, { $set: { lastWebhookAt: new Date(), lastError: "" } });
     } catch (e: any) {
       logger.warn(`WATI webhook for user ${st.userId} failed: ${e?.message ?? e}`);
@@ -109,14 +111,8 @@ export function leadsRouter() {
   r.put("/settings", async (req, res) => {
     const body = parseBody(
       z.object({
-        endpoint: z
-          .string()
-          .trim()
-          .max(300)
-          .refine((u) => u === "" || /^https:\/\/[^\s/]+\.[^\s/]+(\/.*)?$/i.test(u), "must be the https:// API endpoint from WATI")
-          .optional(),
-        /** "" = keep the saved token */
-        token: z.string().trim().max(4000).optional(),
+        /** WATI account number, for links to its chats */
+        watiAccount: z.string().trim().regex(/^\d{0,12}$/, "must be the number in your WATI address").optional(),
         team: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
         unavailableAssignee: z.string().trim().max(60).optional(),
         useClaude: z.boolean().optional(),
@@ -124,11 +120,11 @@ export function leadsRouter() {
       req.body,
     );
     const st = await settingsFor(uid(req));
-    if (body.endpoint !== undefined) st.endpoint = cleanEndpoint(body.endpoint);
-    if (body.token) st.tokenEnc = encrypt(body.token.replace(/^Bearer\s+/i, ""));
+    if (body.watiAccount !== undefined) st.endpoint = body.watiAccount ? `https://live-mt-server.wati.io/${body.watiAccount}` : "";
     if (body.team) st.team = [...new Set(body.team)];
     if (body.unavailableAssignee !== undefined) st.unavailableAssignee = body.unavailableAssignee;
     if (body.useClaude !== undefined) st.useClaude = body.useClaude;
+    st.tokenEnc = ""; // replies aren't sent from here any more: no WATI token is kept
     await st.save();
     res.json({ settings: publicSettings(st) });
   });
@@ -137,13 +133,6 @@ export function leadsRouter() {
   r.post("/settings/new-webhook", async (req, res) => {
     const st = await settingsFor(uid(req));
     st.webhookKey = newKey();
-    await st.save();
-    res.json({ settings: publicSettings(st) });
-  });
-
-  r.delete("/settings/token", async (req, res) => {
-    const st = await settingsFor(uid(req));
-    st.tokenEnc = "";
     await st.save();
     res.json({ settings: publicSettings(st) });
   });
@@ -160,34 +149,28 @@ export function leadsRouter() {
     const q = String(req.query.q ?? "").trim();
     if (q) {
       const rx = { $regex: esc(q), $options: "i" };
-      filter.$or = [{ name: rx }, { waId: rx }, { partNumbers: rx }, { lastMessage: rx }, { vehicle: rx }];
+      filter.$or = [{ name: rx }, { waId: rx }, { partNumbers: rx }, { partDescription: rx }, { lastMessage: rx }, { vehicle: rx }, { "car.vin": rx }];
     }
     const page = Math.max(1, Math.min(1000, Number(req.query.page) || 1));
-    const [leads, total, counts] = await Promise.all([
+    const [leads, total, counts, st] = await Promise.all([
       Lead.find(filter).sort({ lastMessageAt: -1 }).skip((page - 1) * 50).limit(50).lean(),
       Lead.countDocuments(filter),
-      Lead.aggregate([
-        { $match: { userId: uid(req), status: { $nin: ["won", "lost"] } } },
-        { $group: { _id: "$availability", n: { $sum: 1 } } },
-      ]),
+      Lead.aggregate([{ $match: { userId: uid(req), status: { $nin: ["won", "lost"] } } }, { $group: { _id: "$availability", n: { $sum: 1 } } }]),
+      settingsFor(uid(req)),
     ]);
-    res.json({
-      leads: leads.map(publicLead),
-      total,
-      page,
-      pageSize: 50,
-      open: Object.fromEntries(counts.map((c) => [c._id, c.n])),
-    });
+    const account = watiAccount(st.endpoint);
+    res.json({ leads: leads.map((l) => publicLead(l, account)), total, page, pageSize: 50, open: Object.fromEntries(counts.map((c) => [c._id, c.n])) });
   });
 
-  /** a lead entered by hand (phone call, walk-in, another chat app) - checked the same way */
+  /** a lead entered by hand (phone call, walk-in, another chat app) - analysed the same way, right away */
   r.post("/", async (req, res) => {
     const body = parseBody(
       z.object({ name: z.string().trim().max(100).optional(), phone: z.string().trim().max(30).optional(), text: z.string().trim().min(1).max(4000) }),
       req.body,
     );
-    const st = await settingsFor(uid(req));
-    const lead = await ingestMessage(uid(req), { waId: (body.phone ?? "").replace(/[^\d]/g, ""), name: body.name, text: body.text, source: "manual" }, st.useClaude !== false);
+    const lead = (await ingestMessage(uid(req), { waId: (body.phone ?? "").replace(/[^\d]/g, ""), name: body.name, text: body.text, source: "manual" }))!;
+    lead.analyzeAfter = null;
+    await analyzeLead(lead);
     res.status(201).json({ lead: publicLead(lead) });
   });
 
@@ -200,12 +183,10 @@ export function leadsRouter() {
   r.get("/:leadId", async (req, res) => {
     const lead = await leadOf(req);
     if (lead.unread) await Lead.updateOne({ _id: lead._id }, { $set: { unread: 0 } });
-    const messages = await LeadMessage.find({ leadId: lead._id }).sort({ at: 1 }).limit(300).lean();
+    const [messages, st] = await Promise.all([LeadMessage.find({ leadId: lead._id, direction: "in" }).sort({ at: 1 }).limit(100).lean(), settingsFor(uid(req))]);
     res.json({
-      lead: publicLead(lead),
-      messages: messages.map((m) => ({ id: String(m._id), direction: m.direction, type: m.type, text: m.text, at: m.at, by: m.by })),
-      reply: suggestedReply(lead),
-      canReply: !!lead.waId && !!lead.lastInboundAt && Date.now() - new Date(lead.lastInboundAt).getTime() < DAY,
+      lead: publicLead(lead, watiAccount(st.endpoint)),
+      messages: messages.map((m) => ({ id: String(m._id), type: m.type, text: m.text, at: m.at })),
     });
   });
 
@@ -217,53 +198,40 @@ export function leadsRouter() {
         assignee: z.string().trim().max(60).optional(),
         notes: z.string().max(4000).optional(),
         name: z.string().trim().max(100).optional(),
-        vehicle: z.string().trim().max(120).optional(),
+        make: z.string().trim().max(60).optional(),
+        model: z.string().trim().max(60).optional(),
+        year: z.string().trim().regex(/^((19|20)\d\d)?$/, "must be a 4-digit year").optional(),
+        vin: z.string().trim().max(17).optional(),
+        partDescription: z.string().trim().max(500).optional(),
         partNumbers: z.array(z.string().trim().max(60)).max(10).optional(),
       }),
       req.body,
     );
-    const { partNumbers, vehicle, ...rest } = body;
-    lead.set(rest);
+    const { status, assignee, notes, name, ...request } = body;
+    lead.set(Object.fromEntries(Object.entries({ status, assignee, notes, name }).filter(([, v]) => v !== undefined)));
+    const edited = new Set<string>((lead.get("edited") as string[]) ?? []);
     let recheck = false;
-    if (partNumbers) {
-      lead.partNumbers = dedupe(partNumbers.filter(isPartNumberLike));
+    for (const [k, v] of Object.entries(request)) {
+      if (v === undefined) continue;
+      if (k === "partNumbers") lead.partNumbers = dedupe((v as string[]).filter(isPartNumberLike));
+      else if (k === "partDescription") lead.partDescription = v as string;
+      else lead.set(`car.${k}`, k === "vin" ? String(v).toUpperCase() : v);
+      edited.add(k);
       recheck = true;
     }
-    if (vehicle !== undefined && vehicle !== lead.vehicle) {
-      lead.vehicle = vehicle;
-      recheck = true;
-    }
-    if (recheck) await checkLead(lead);
-    else await lead.save();
-    res.json({ lead: publicLead(lead), reply: suggestedReply(lead) });
+    lead.set("edited", [...edited]);
+    if (recheck) {
+      // the team's words: new search terms come from the description they typed
+      if (request.partDescription !== undefined) lead.searchTerms = [];
+      await analyzeLead(lead, { reextract: false });
+    } else await lead.save();
+    res.json({ lead: publicLead(lead, watiAccount((await settingsFor(uid(req))).endpoint)) });
   });
 
-  /** check the part numbers again (stock changes, a vendor sheet was imported) */
+  /** read the messages and check the inventory again (stock changed, a vendor sheet was imported) */
   r.post("/:leadId/recheck", async (req, res) => {
-    const lead = await checkLead(await leadOf(req));
-    res.json({ lead: publicLead(lead), reply: suggestedReply(lead) });
-  });
-
-  r.post("/:leadId/reply", async (req, res) => {
-    const lead = await leadOf(req);
-    const { text } = parseBody(z.object({ text: z.string().trim().min(1).max(4096) }), req.body);
-    if (!lead.waId) throw new HttpError(400, "This lead has no WhatsApp number");
-    if (!lead.lastInboundAt || Date.now() - new Date(lead.lastInboundAt).getTime() >= DAY) {
-      throw new HttpError(400, "WhatsApp only allows free replies within 24 hours of the customer's last message. Reply from WATI with a template instead.");
-    }
-    let sent;
-    try {
-      sent = await sendSessionMessage(lead.userId, lead.waId, text);
-    } catch (e: any) {
-      throw new HttpError(e instanceof WatiError ? e.status : 502, e?.message ?? String(e));
-    }
-    const me = await User.findById(uid(req)).select("email").lean();
-    await LeadMessage.create({ userId: lead.userId, leadId: lead._id, waMessageId: sent.id, direction: "out", text, at: new Date(), by: me?.email ?? "" });
-    lead.lastMessage = text.slice(0, 500);
-    lead.lastMessageAt = new Date();
-    if (lead.status === "new") lead.status = "quoted";
-    await lead.save();
-    res.json({ lead: publicLead(lead) });
+    const lead = await analyzeLead(await leadOf(req));
+    res.json({ lead: publicLead(lead, watiAccount((await settingsFor(uid(req))).endpoint)) });
   });
 
   r.delete("/:leadId", async (req, res) => {

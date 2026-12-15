@@ -95,14 +95,14 @@ Once you trust the results, switch on the **Automatic runner**. Switch to **auto
 
 ## Leads (WhatsApp via WATI)
 
-**Leads** in the sidebar turns WhatsApp part requests into a checked to-do list:
+**Leads** in the sidebar turns WhatsApp part requests into lead records checked against our inventory. It is not a chat inbox: conversations and replies stay in WATI (each lead links to its chat), and nothing is sent to the customer or to other tools.
 
-- **Intake:** WATI posts every customer message to the webhook address shown under Leads > WATI & team (add it in WATI for the "Message Received" event). The address contains a secret key, because WATI doesn't sign webhooks. Leads can also be added by hand.
-- **Part numbers:** read from the message (dashes, mixed letters/digits, long numbers), plus the vehicle ("2017 Honda Civic"). Messages without a recognizable number go to Claude (from the Master Inventory budget); numbers Claude returns that aren't in the message are dropped.
-- **Stock check:** every number is searched in Master Inventory. Green = on our eBay listings, yellow = only a vendor has it, red = nobody. Red leads are moved to "Sourcing" and assigned to the procurement person chosen in settings.
-- **Working a lead:** status (New, Sourcing, Quoted, Won, Lost), assignee, notes, editable part numbers and vehicle (checked again on change), and a suggested reply. With WATI's API endpoint and token saved, replies are sent from the app (WhatsApp allows this within 24 hours of the customer's last message).
+- **Intake:** WATI posts every customer message to the webhook address shown under Leads > WATI & team ("Message Received" event). The address contains a secret key, because WATI doesn't sign webhooks. A customer's messages join their open lead for 7 days.
+- **AI reading:** once the customer pauses (about 30 seconds), Claude reads the whole conversation (English or Arabic) and fills in the car (make, model, year, VIN), the parts asked for, search words and any part numbers. Part numbers and VINs are also found without AI; numbers the AI returns that aren't in the messages are dropped.
+- **Stock check:** part numbers are looked up exactly in Master Inventory. Described parts ("2015 Nissan Sunny gearbox") are matched by finding our eBay listings and vendor rows for that car whose title has the part's words, then Claude judges which really are the part. Green = we have it on eBay, yellow = a vendor has it, blue = possible match, red = not in stock (moved to Sourcing and assigned to the procurement person from settings), grey = needs details.
+- **The team:** status, assignee, notes, and the car / parts / numbers can be corrected (checked again at once; the AI never overwrites a corrected field). Claude spend comes from `MASTER_CLAUDE_BUDGET_USD`.
 
-A customer's messages join their open lead for 7 days; after that, or once it's Won/Lost, a new message starts a new lead. Code lives in `backend/src/leads/` and `frontend/src/app/leads/`.
+Code lives in `backend/src/leads/` and `frontend/src/app/leads/`.
 
 ## Adding a feature to the sidebar
 

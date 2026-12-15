@@ -2,6 +2,7 @@ import { createApp } from "./app";
 import { env } from "./config/env";
 import { connectDb } from "./db";
 import { logger } from "./lib/logger";
+import { analyzeDueLeads } from "./leads/process";
 
 async function main() {
   // fail fast on missing secrets
@@ -11,6 +12,16 @@ async function main() {
   createApp().listen(env.port, () => {
     logger.info(`API listening on http://localhost:${env.port} (eBay ${env.ebay.env})`);
   });
+  // WhatsApp leads are analysed here too, so a long eBay sync in the worker doesn't keep them waiting
+  // (leads are claimed atomically, so the worker and this never analyse the same one twice)
+  let busy = false;
+  setInterval(() => {
+    if (busy) return;
+    busy = true;
+    analyzeDueLeads()
+      .catch((e) => logger.warn(`lead analysis: ${e?.message ?? e}`))
+      .finally(() => (busy = false));
+  }, 15_000).unref();
 }
 
 main().catch((e) => {

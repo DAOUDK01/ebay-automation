@@ -1,80 +1,76 @@
-/** Turn customer messages into leads and check every part number against Master Inventory. */
+/**
+ * Customer messages -> lead records. A message is stored at once; the lead is analysed (AI reads the car /
+ * parts / numbers, then checks inventory) by the worker once the customer has paused for a moment, so a burst
+ * of messages costs one check.
+ */
 import type { Types } from "mongoose";
-import { searchParts } from "../master/search";
-import { extractRequest } from "./extract";
-import { Lead, LeadMessage, WatiSettings, type Availability } from "./models";
+import { logger } from "../lib/logger";
 import { dedupe } from "../master/partNumbers";
+import { extractRequest } from "./extract";
+import { matchInventory } from "./match";
+import { Lead, LeadMessage, WatiSettings } from "./models";
 
 /** a new message joins the customer's open lead if it was active this recently, else it starts a new lead */
 export const LEAD_WINDOW_MS = 7 * 24 * 3600_000;
+/** wait this long after the last message before analysing */
+export const QUIET_MS = 30_000;
 
 type LeadDoc = InstanceType<typeof Lead>;
 
-/** Check each part number of the lead (our listings + vendors) and set green / yellow / red. */
-export async function checkLead(lead: LeadDoc): Promise<LeadDoc> {
-  const checks = [];
-  for (const pn of lead.partNumbers.slice(0, 10)) {
-    const r = await searchParts(lead.userId, pn, lead.vehicle);
-    const exact = (m: string) => m === "exact" || m === "related";
-    const listing = r.listings.filter((l) => exact(l.match) && l.status === "active").sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0))[0];
-    const vendor = r.vendorItems
-      .filter((v) => exact(v.match) && ((v.quantity ?? 0) > 0 || v.inStock === true))
-      .sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0))[0];
-    checks.push({
-      partNumber: pn,
-      ebayQuantity: r.availability.ebayQuantity,
-      ebayListings: r.availability.ebayListings,
-      vendorQuantity: r.availability.vendorQuantity,
-      vendorInStock: r.availability.vendorInStockNoCount,
-      vendors: r.availability.vendors,
-      listing: listing
-        ? { title: listing.title, price: listing.price, currency: listing.currency, quantity: listing.quantity, url: listing.url, storeName: listing.storeName, condition: listing.condition }
-        : null,
-      vendor: vendor
-        ? { vendorName: vendor.vendorName, quantity: vendor.quantity, inStock: vendor.inStock, cost: vendor.cost, price: vendor.price, leadTimeDays: vendor.leadTimeDays, condition: vendor.condition }
-        : null,
-      fits: r.vehicle?.fits ?? "",
-      fitsReason: r.vehicle?.reason ?? "",
-    });
+/** fields the team corrected by hand: the AI never overwrites them */
+export const EDITABLE = ["make", "model", "year", "vin", "partDescription", "partNumbers"] as const;
+
+/** Read the conversation again (unless only re-checking stock), check inventory, set the colour. */
+export async function analyzeLead(lead: LeadDoc, opts: { reextract?: boolean } = {}): Promise<LeadDoc> {
+  const st = await WatiSettings.findOne({ userId: lead.userId }).lean();
+  const useClaude = st?.useClaude !== false;
+  const msgs = await LeadMessage.find({ leadId: lead._id, direction: "in" }).sort({ at: 1 }).limit(60).lean();
+  const text = msgs.map((m) => m.text).filter(Boolean).join("\n");
+  const edited = new Set<string>((lead.get("edited") as string[]) ?? []);
+  let note = "";
+  if (opts.reextract !== false && text) {
+    const x = await extractRequest(lead.userId, text, useClaude);
+    note = x.note;
+    const car = lead.car ?? ({} as any);
+    if (!edited.has("make")) lead.set("car.make", x.make || car.make || "");
+    if (!edited.has("model")) lead.set("car.model", x.model || car.model || "");
+    if (!edited.has("year")) lead.set("car.year", x.year || car.year || "");
+    if (!edited.has("vin")) lead.set("car.vin", x.vin || car.vin || "");
+    if (!edited.has("partDescription") && x.partDescription) lead.partDescription = x.partDescription;
+    if (!edited.has("partNumbers")) lead.partNumbers = dedupe([...lead.partNumbers, ...x.partNumbers]).slice(0, 10);
+    if (x.searchTerms.length) lead.searchTerms = x.searchTerms;
   }
-  let availability: Availability = "unknown";
-  if (checks.length) {
-    if (checks.some((c) => c.ebayQuantity > 0)) availability = "in_stock";
-    else if (checks.some((c) => c.vendorQuantity > 0 || c.vendorInStock > 0)) availability = "vendor";
-    else availability = "not_found";
+  lead.vehicle = [lead.car?.year, lead.car?.make, lead.car?.model].filter(Boolean).join(" ");
+  const m = await matchInventory(
+    lead.userId,
+    {
+      make: lead.car?.make ?? "",
+      model: lead.car?.model ?? "",
+      year: lead.car?.year ?? "",
+      partNumbers: lead.partNumbers,
+      partDescription: lead.partDescription,
+      searchTerms: lead.searchTerms.length ? lead.searchTerms : lead.partDescription.split(/[,;]+/).map((s) => s.trim()).filter(Boolean),
+    },
+    text,
+    useClaude,
+  );
+  lead.availability = m.availability;
+  lead.set("ai", {
+    verdict: m.availability,
+    summary: m.summary,
+    matches: m.matches,
+    checkedAt: new Date(),
+    error: m.error,
+    costUsd: (lead.ai?.costUsd ?? 0) + m.costUsd,
+  });
+  lead.extractError = note;
+  lead.checkedAt = new Date();
+  if (m.availability === "not_found") {
+    if (!lead.assignee && st?.unavailableAssignee) lead.assignee = st.unavailableAssignee;
+    if (lead.status === "new") lead.status = "sourcing";
   }
-  lead.set({ checks, availability, checkedAt: new Date() });
-  if (availability === "not_found" && !lead.assignee) {
-    const st = await WatiSettings.findOne({ userId: lead.userId }).lean();
-    if (st?.unavailableAssignee) lead.assignee = st.unavailableAssignee;
-  }
-  if (availability === "not_found" && lead.status === "new") lead.status = "sourcing";
   await lead.save();
   return lead;
-}
-
-const money = (n: number | null | undefined, cur = "USD") => (n === null || n === undefined ? "" : new Intl.NumberFormat("en-US", { style: "currency", currency: cur || "USD" }).format(n));
-
-/** A reply the team can send as-is or edit: what we have, price, fit, or that we're checking. */
-export function suggestedReply(lead: Pick<LeadDoc, "checks" | "vehicle" | "partNumbers" | "partDescription">): string {
-  const lines: string[] = [];
-  for (const c of lead.checks) {
-    if (c.ebayQuantity > 0 && c.listing) {
-      const fit = c.fits === "yes" ? ` It fits your ${lead.vehicle}.` : c.fits === "no" ? ` Note: it is not listed for a ${lead.vehicle}, please confirm your vehicle.` : "";
-      lines.push(`Yes, we have ${c.partNumber} in stock: ${c.listing.title}${c.listing.price ? `, ${money(c.listing.price, c.listing.currency)}` : ""}.${fit}${c.listing.url ? ` ${c.listing.url}` : ""}`);
-    } else if (c.vendorQuantity > 0 || c.vendorInStock > 0) {
-      const days = c.vendor?.leadTimeDays;
-      lines.push(`We can get ${c.partNumber} for you${days ? ` in about ${days} day${days === 1 ? "" : "s"}` : ""}. Shall we order it?`);
-    } else {
-      lines.push(`We're checking ${c.partNumber} with our suppliers and will get back to you shortly.`);
-    }
-  }
-  if (!lines.length) {
-    return lead.partDescription
-      ? `Thanks! To check the ${lead.partDescription}${lead.vehicle ? ` for your ${lead.vehicle}` : ""}, could you send the part number (it's usually printed on the old part)?`
-      : "Thanks for your message! Could you send the part number and your vehicle (year, make, model)?";
-  }
-  return lines.join("\n");
 }
 
 export interface Incoming {
@@ -85,13 +81,29 @@ export interface Incoming {
   type?: string;
   at?: Date;
   source?: string;
+  conversationId?: string;
 }
 
 /**
- * Store a customer message (once, even if delivered twice), add it to their open lead or start one,
- * then read the part numbers and check them. Returns null for a duplicate.
+ * One customer's messages are stored one after another: WATI delivers a burst of messages at the same moment,
+ * and two at once would each start a new lead. (One API process receives the webhooks.)
  */
-export async function ingestMessage(userId: Types.ObjectId | string, m: Incoming, useClaude = true): Promise<LeadDoc | null> {
+const queues = new Map<string, Promise<unknown>>();
+function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = queues.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.catch(() => {});
+  queues.set(key, tail);
+  void tail.then(() => queues.get(key) === tail && queues.delete(key));
+  return run;
+}
+
+/** Store a customer message (once, even if delivered twice) on their open lead or a new one. null = duplicate. */
+export function ingestMessage(userId: Types.ObjectId | string, m: Incoming): Promise<LeadDoc | null> {
+  return m.waId ? oneAtATime(`${userId}:${m.waId}`, () => storeMessage(userId, m)) : storeMessage(userId, m);
+}
+
+async function storeMessage(userId: Types.ObjectId | string, m: Incoming): Promise<LeadDoc | null> {
   if (m.waMessageId && (await LeadMessage.exists({ userId, waMessageId: m.waMessageId }))) return null;
   const at = m.at ?? new Date();
   let lead = m.waId
@@ -105,22 +117,34 @@ export async function ingestMessage(userId: Types.ObjectId | string, m: Incoming
     throw e;
   }
   if (m.name && !lead.name) lead.name = m.name;
+  if (m.conversationId) lead.conversationId = m.conversationId;
   lead.lastMessage = (m.type && m.type !== "text" && !m.text ? `[${m.type}]` : m.text).slice(0, 500);
   lead.lastMessageAt = at;
   lead.lastInboundAt = at;
   lead.unread = (lead.unread ?? 0) + 1;
-
-  if (m.text) {
-    const x = await extractRequest(userId, m.text, useClaude);
-    const before = lead.partNumbers.length;
-    lead.partNumbers = dedupe([...lead.partNumbers, ...x.partNumbers]).slice(0, 10);
-    if (x.vehicle && !lead.vehicle) lead.vehicle = x.vehicle;
-    if (x.partDescription && !lead.partDescription) lead.partDescription = x.partDescription;
-    lead.extractError = x.note;
-    await lead.save();
-    if (lead.partNumbers.length !== before || x.vehicle) return checkLead(lead);
-    return lead;
-  }
+  if (m.text) lead.analyzeAfter = new Date(Date.now() + QUIET_MS);
   await lead.save();
   return lead;
+}
+
+/** Worker: analyse leads whose customer has gone quiet (and older leads never analysed). */
+export async function analyzeDueLeads(max = 10) {
+  for (let n = 0; n < max; n++) {
+    const now = new Date();
+    const lead = await Lead.findOneAndUpdate(
+      { $or: [{ analyzeAfter: { $lte: now } }, { analyzeAfter: null, "ai.checkedAt": null, lastMessageAt: { $gte: new Date(Date.now() - LEAD_WINDOW_MS) } }] },
+      { $set: { analyzeAfter: new Date(Date.now() + 10 * 60_000) } }, // claimed: retried in 10 min if this run dies
+      { returnDocument: "after", sort: { analyzeAfter: 1 } },
+    );
+    if (!lead) return;
+    try {
+      await analyzeLead(lead);
+    } catch (e: any) {
+      logger.warn(`lead ${lead._id}: analysis failed: ${e?.message ?? e}`);
+      await Lead.updateOne({ _id: lead._id }, { $set: { "ai.error": String(e?.message ?? e).slice(0, 300), "ai.checkedAt": new Date() } });
+    } finally {
+      // done unless a newer message arrived meanwhile (it set its own analyzeAfter)
+      await Lead.updateOne({ _id: lead._id, analyzeAfter: { $gt: new Date(Date.now() + 5 * 60_000) } }, { $set: { analyzeAfter: null } });
+    }
+  }
 }
