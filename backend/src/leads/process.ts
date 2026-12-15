@@ -37,7 +37,8 @@ export async function analyzeLead(lead: LeadDoc, opts: { reextract?: boolean } =
     if (!edited.has("year")) lead.set("car.year", x.year || car.year || "");
     if (!edited.has("vin")) lead.set("car.vin", x.vin || car.vin || "");
     if (!edited.has("partDescription") && x.partDescription) lead.partDescription = x.partDescription;
-    if (!edited.has("partNumbers")) lead.partNumbers = dedupe([...lead.partNumbers, ...x.partNumbers]).slice(0, 10);
+    // the whole conversation is read again each time, so this replaces earlier guesses
+    if (!edited.has("partNumbers")) lead.partNumbers = dedupe(x.partNumbers).slice(0, 10);
     if (x.searchTerms.length) lead.searchTerms = x.searchTerms;
   }
   lead.vehicle = [lead.car?.year, lead.car?.make, lead.car?.model].filter(Boolean).join(" ");

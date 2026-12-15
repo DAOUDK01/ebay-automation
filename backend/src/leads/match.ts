@@ -8,26 +8,15 @@ import { ListingPart, VendorItem, Vendor } from "../master/models";
 import { addMasterUsage } from "../master/models";
 import { yearSpans } from "../master/fitmentCheck";
 import { claudeConfig, researchDeps } from "../master/research";
-import { searchParts } from "../master/search";
+import { searchParts, vendorRowInStock } from "../master/search";
+import { canonicalMake, makeRegex, modelWord, partRegex } from "../master/synonyms";
 import { Store } from "../models/Store";
 import type { Availability } from "./models";
 import { budgetLeft } from "./extract";
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** "head lamp" also finds "headlamp" / "head-lamp" / "head lamps" */
-const termRx = (t: string) => new RegExp(t.trim().split(/\s+/).map(esc).join("[\\s-]?") + "s?", "i");
-const wordRx = (w: string) => new RegExp(`\\b${esc(w.trim())}`, "i");
-/**
- * The model's main word: "Golf 7" -> "Golf", "Civic EX" -> "Civic", "F-150" -> "F-150", "Land Cruiser" -> "Land Cruiser".
- * Customers add generations and trims that listing titles don't have.
- */
-export function modelWord(model: string): string {
-  const words = String(model ?? "").trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return "";
-  // two-word model names stay whole
-  if (words.length >= 2 && /^(land|range|grand|santa|town|model|mini|rav|cr|hr|x|e|c|s|g)$/i.test(words[0]) && !/^\d+$/.test(words[1])) return `${words[0]} ${words[1]}`;
-  return words[0];
-}
+const wordRx = (w: string) => new RegExp(`(?:^|[^a-z0-9])${esc(w.trim()).replace(/\\? /g, "[\\s-]?")}`, "i");
+export { modelWord };
 
 export interface Candidate {
   id: string;
@@ -59,8 +48,8 @@ export interface Request {
   searchTerms: string[];
 }
 
-const fitText = (compat: any[], make: string, model: string) => {
-  const rows = (compat ?? []).filter((r) => (!make || wordRx(make).test(r.Make ?? "")) && (!model || wordRx(model).test(r.Model ?? "")));
+const fitText = (compat: any[], makeRx: RegExp | null, model: string) => {
+  const rows = (compat ?? []).filter((r) => (!makeRx || makeRx.test(r.Make ?? "")) && (!model || wordRx(model).test(r.Model ?? "")));
   if (!rows.length) return "";
   const years = [...new Set(rows.map((r) => Number(r.Year)).filter(Boolean))].sort();
   return `${rows[0].Make} ${rows[0].Model} ${years.length ? `${years[0]}${years.length > 1 ? `-${years[years.length - 1]}` : ""}` : ""}`.trim();
@@ -89,7 +78,7 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
     }
     for (const v of r.vendorItems.filter((x) => x.match === "exact" || x.match === "related")) {
       add({
-        id: `V:${v.id}`, source: "vendor", title: v.title || v.partNumber, quantity: v.quantity, inStock: (v.quantity ?? 0) > 0 || v.inStock === true,
+        id: `V:${v.id}`, source: "vendor", title: v.title || v.partNumber, quantity: v.quantity, inStock: v.inStock === true,
         price: v.price, currency: "USD", condition: v.condition, url: "", where: v.vendorName, cost: v.cost, leadTimeDays: v.leadTimeDays,
         partNumbers: [v.partNumber, ...v.altPartNumbers], fitment: v.fitment.slice(0, 160), yearOk: null,
       });
@@ -99,28 +88,31 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
   // 2. described parts: this car + the part's words in the title
   const terms = req.searchTerms.filter((t) => t.length >= 3).slice(0, 8);
   const model = modelWord(req.model);
-  if (terms.length && (req.make || model)) {
+  const make = canonicalMake(req.make);
+  const partRx = partRegex(terms);
+  if (partRx && (make || model)) {
     const stores = await Store.find({ userId }).select("_id name ebayUserId").lean();
     const storeName = new Map(stores.map((s) => [String(s._id), s.name || s.ebayUserId]));
     const car: Record<string, unknown>[] = [];
     const compat: Record<string, unknown> = {};
-    if (req.make) compat.Make = { $regex: esc(req.make), $options: "i" };
-    if (model) compat.Model = { $regex: esc(model), $options: "i" };
+    const makeRx = make ? makeRegex(make) : null;
+    if (makeRx) compat.Make = makeRx;
+    if (model) compat.Model = wordRx(model);
     car.push({ compat: { $elemMatch: compat } });
-    car.push({ $and: [req.make, model].filter(Boolean).map((w) => ({ title: wordRx(w) })) });
+    car.push({ $and: [...(makeRx ? [{ title: makeRx }] : []), ...(model ? [{ title: wordRx(model) }] : [])] });
     const listings = await ListingPart.find({
       storeId: { $in: stores.map((s) => s._id) },
       status: "active",
-      $and: [{ $or: car }, { $or: terms.map((t) => ({ title: termRx(t) })) }],
+      $and: [{ $or: car }, { title: partRx }],
     })
       .sort({ quantity: -1 })
       .limit(25)
       .lean();
     for (const l of listings as any[]) {
-      const ft = fitText(l.compat, req.make, model);
+      const ft = fitText(l.compat, makeRx, model);
       let yearOk: boolean | null = null;
       if (year) {
-        const rows = (l.compat ?? []).filter((r: any) => (!req.make || wordRx(req.make).test(r.Make ?? "")) && (!model || wordRx(model).test(r.Model ?? "")));
+        const rows = (l.compat ?? []).filter((r: any) => (!makeRx || makeRx.test(r.Make ?? "")) && (!model || wordRx(model).test(r.Model ?? "")));
         if (rows.length) yearOk = rows.some((r: any) => Number(r.Year) === year);
         else {
           const spans = yearSpans(l.title);
@@ -133,17 +125,17 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
         partNumbers: l.partNumbersRaw?.length ? l.partNumbersRaw : l.partNumbers, fitment: ft, yearOk,
       });
     }
-    const carText = [req.make, model].filter(Boolean);
+    const carRx = [makeRx, model ? wordRx(model) : null].filter(Boolean) as RegExp[];
     const items = await VendorItem.find({
       userId,
       $and: [
-        { $or: [{ $and: carText.map((w) => ({ title: wordRx(w) })) }, { $and: carText.map((w) => ({ fitment: wordRx(w) })) }] },
-        { $or: terms.map((t) => ({ title: termRx(t) })) },
+        { $or: [{ $and: carRx.map((rx) => ({ title: rx })) }, { $and: carRx.map((rx) => ({ fitment: rx })) }] },
+        { title: partRx },
       ],
     })
       .limit(15)
       .lean();
-    const vendors = new Map((await Vendor.find({ userId }).select("_id name leadTimeDays").lean()).map((v) => [String(v._id), v]));
+    const vendors = new Map((await Vendor.find({ userId }).select("_id name leadTimeDays noQuantityMeans").lean()).map((v) => [String(v._id), v]));
     for (const v of items as any[]) {
       const vendor = vendors.get(String(v.vendorId));
       let yearOk: boolean | null = null;
@@ -152,7 +144,7 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
         if (spans.length) yearOk = spans.some(([a, b]) => year >= a && year <= b);
       }
       add({
-        id: `V:${v._id}`, source: "vendor", title: v.title || v.partNumber, quantity: v.quantity, inStock: (v.quantity ?? 0) > 0 || v.inStock === true,
+        id: `V:${v._id}`, source: "vendor", title: v.title || v.partNumber, quantity: v.quantity, inStock: vendorRowInStock(v, vendor?.noQuantityMeans),
         price: v.price, currency: "USD", condition: v.condition, url: "", where: vendor?.name ?? "", cost: v.cost, leadTimeDays: vendor?.leadTimeDays ?? null,
         partNumbers: [v.partNumber, ...(v.altPartNumbers ?? [])], fitment: String(v.fitment ?? "").slice(0, 160), yearOk,
       });
@@ -201,7 +193,8 @@ export function availabilityOf(matches: MatchResult["matches"]): Availability {
   const sure = matches.filter((m) => m.confidence === "high");
   if (sure.some((m) => m.source === "ebay" && m.inStock)) return "in_stock";
   if (sure.some((m) => m.source === "vendor" && m.inStock)) return "vendor";
-  if (matches.some((m) => m.inStock)) return "possible";
+  // "low" = the AI thinks it's likely not the part: not enough for a blue lead
+  if (matches.some((m) => m.inStock && m.confidence !== "low")) return "possible";
   return "not_found";
 }
 
