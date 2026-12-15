@@ -7,13 +7,15 @@
  * normal messages sync fetches the new messages from eBay. With EBAY_DEV_ID set, the payload's
  * signature is verified too; repeated notifications for one account are throttled.
  *
- * The eBay keyset may be shared with another app, so we never change its main ApplicationURL: we add
- * a named delivery URL (DeliveryURLDetails) and point only our users at it (DeliveryURLName).
+ * The eBay keyset may be shared with another app, so we never change a main ApplicationURL that is
+ * already set: we add a named delivery URL (DeliveryURLDetails) and point only our users at it
+ * (DeliveryURLName). eBay refuses named URLs while the keyset has no main URL at all (error 21546
+ * "Preference DeliveryURL is required"), so in that case only we set the main URL to ours too.
  */
 import { createHash } from "node:crypto";
 import { Schema, model, type Types } from "mongoose";
 import { env } from "../../config/env";
-import { xmlEscape, type TradingClient } from "../../lib/ebay/trading";
+import { txt, xmlEscape, type TradingClient } from "../../lib/ebay/trading";
 import { logger } from "../../lib/logger";
 
 export const NOTIFY_EVENTS = ["AskSellerQuestion", "MyMessagesM2MMessage"] as const;
@@ -48,9 +50,11 @@ export function notificationUrl(): string {
 
 // ---------------------------------------------------------------- subscribe
 
-export function buildSubscribeXml(url: string) {
+/** setAppUrl: also make `url` the keyset's main ApplicationURL (only when it has none). */
+export function buildSubscribeXml(url: string, setAppUrl = false) {
   return (
     `<ApplicationDeliveryPreferences>` +
+    (setAppUrl ? `<ApplicationURL>${xmlEscape(url)}</ApplicationURL>` : "") +
     `<ApplicationEnable>Enable</ApplicationEnable>` +
     `<DeviceType>Platform</DeviceType>` +
     `<DeliveryURLDetails><DeliveryURLName>${DELIVERY_NAME}</DeliveryURLName><DeliveryURL>${xmlEscape(url)}</DeliveryURL><Status>Enable</Status></DeliveryURLDetails>` +
@@ -70,24 +74,38 @@ export async function subscribe(storeId: Types.ObjectId, trading: Pick<TradingCl
     await MessageNotify.updateOne({ storeId }, { $set: { error, lastAttemptAt: now, url } }, { upsert: true });
     return { ok: false, error };
   }
+  // the keyset's current main URL: "" = none set, null = couldn't read it (then leave it alone)
+  let appUrl: string | null = null;
   try {
-    await trading.call("SetNotificationPreferences", buildSubscribeXml(url), 1);
+    const prefs = await trading.call("GetNotificationPreferences", "<PreferenceLevel>Application</PreferenceLevel>", 1);
+    appUrl = txt(prefs?.ApplicationDeliveryPreferences?.ApplicationURL).trim();
+  } catch {
+    // not fatal: try the subscription anyway
+  }
+  const setAppUrl = appUrl === "";
+  try {
+    await trading.call("SetNotificationPreferences", buildSubscribeXml(url, setAppUrl), 1);
     await MessageNotify.updateOne({ storeId }, { $set: { enabledAt: now, url, error: "", lastAttemptAt: now } }, { upsert: true });
     return { ok: true, error: "" };
   } catch (e: any) {
     const error = String(e?.message ?? e).slice(0, 400);
-    logger.warn(`instant messages: subscribe failed for ${storeId}: ${error}`);
+    const main = appUrl === null ? "unreadable" : appUrl ? "set" : "none, sent ours";
+    logger.warn(`instant messages: subscribe failed for ${storeId} (keyset main URL: ${main}): ${error}`);
     await MessageNotify.updateOne({ storeId }, { $set: { error, lastAttemptAt: now, url } }, { upsert: true });
     return { ok: false, error };
   }
 }
 
-/** Subscribe if never done, if the address changed, or retry a failure once a day. */
-export async function ensureSubscribed(storeId: Types.ObjectId, trading: Pick<TradingClient, "call">) {
+/** when this process started: a failure from before a deploy is retried once by the new code */
+const STARTED_AT = Date.now();
+
+/** Subscribe if never done, if the address changed, or retry a failure once a day (and after a restart). */
+export async function ensureSubscribed(storeId: Types.ObjectId, trading: Pick<TradingClient, "call">, startedAt = STARTED_AT) {
   const url = notificationUrl();
   const st = await MessageNotify.findOne({ storeId }).lean();
   const fresh = st?.enabledAt && st.url === url && !st.error;
-  const retryDue = !st?.lastAttemptAt || Date.now() - new Date(st.lastAttemptAt).getTime() > 24 * 3600_000;
+  const last = st?.lastAttemptAt ? new Date(st.lastAttemptAt).getTime() : 0;
+  const retryDue = !last || last < startedAt || Date.now() - last > 24 * 3600_000;
   if (fresh || (st?.error && !retryDue)) return null;
   return subscribe(storeId, trading, url);
 }

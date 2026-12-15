@@ -31,7 +31,7 @@ export const siteIdFor = (site: string | undefined, fallback = 0) =>
 export const xmlEscape = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 
-const txt = (v: any): string => {
+export const txt = (v: any): string => {
   if (v === undefined || v === null) return "";
   if (typeof v === "object") return String(v["#text"] ?? "");
   return String(v);

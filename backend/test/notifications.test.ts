@@ -19,6 +19,7 @@ import {
   expectedSignature,
   makeTrigger,
   MessageNotify,
+  notificationUrl,
   parseNotification,
   subscribe,
   verifyNotification,
@@ -75,13 +76,15 @@ const envelope = (o: { event?: string; recipient?: string; timestamp?: string; s
  </soapenv:Body>
 </soapenv:Envelope>`;
 
-function fakeTrading(fail?: string) {
+/** appUrl: the keyset's main notification URL that GetNotificationPreferences reports ("" = none) */
+function fakeTrading(fail?: string, appUrl = "https://other-app.example.com/hook") {
   const calls: { name: string; xml: string }[] = [];
   return {
     calls,
     async call(name: string, xml: string) {
       calls.push({ name, xml });
       if (fail) throw new Error(fail);
+      if (name === "GetNotificationPreferences") return { Ack: "Success", ApplicationDeliveryPreferences: appUrl ? { ApplicationURL: appUrl } : {} };
       return { Ack: "Success" };
     },
     async getItem(): Promise<any> {
@@ -98,6 +101,9 @@ test("subscribe request: named delivery URL + both message events, never the app
   assert.match(xml, /<EventType>AskSellerQuestion<\/EventType><EventEnable>Enable<\/EventEnable>/);
   assert.match(xml, /<EventType>MyMessagesM2MMessage<\/EventType><EventEnable>Enable<\/EventEnable>/);
   assert.doesNotMatch(xml, /ApplicationURL/, "the keyset's main URL belongs to the other app");
+
+  const withMain = buildSubscribeXml("https://app.example.com/api/ebay/notifications", true);
+  assert.match(withMain, /<ApplicationDeliveryPreferences><ApplicationURL>https:\/\/app\.example\.com\/api\/ebay\/notifications<\/ApplicationURL>/);
 });
 
 test("notification parsing + signature: valid, wrong, stale, missing, unverified", () => {
@@ -141,6 +147,14 @@ test("trigger: a burst of notifications becomes one sync now + one follow-up", a
   assert.equal(n, 2);
 });
 
+test("subscribe: keyset without a main URL gets ours (eBay error 21546 otherwise)", async () => {
+  const store = await makeStore(undefined, "no_main_url_seller");
+  const t = fakeTrading(undefined, "");
+  assert.equal((await subscribe(store._id, t, "https://app.example.com/api/ebay/notifications")).ok, true);
+  assert.match(t.calls[1].xml, /<ApplicationURL>https:\/\/app\.example\.com\/api\/ebay\/notifications<\/ApplicationURL>/);
+  assert.match(t.calls[1].xml, /<DeliveryURLName>listing_optimizer_messages<\/DeliveryURLName><\/ApplicationDeliveryPreferences>|<\/ApplicationDeliveryPreferences><DeliveryURLName>/);
+});
+
 test("subscribe / ensureSubscribed: https only, saves outcome, resubscribes on URL change, retries errors daily", async () => {
   const store = await makeStore(undefined, "sub_test_seller");
 
@@ -153,7 +167,8 @@ test("subscribe / ensureSubscribed: https only, saves outcome, resubscribes on U
   const t1 = fakeTrading();
   const url = "https://app.example.com/api/ebay/notifications";
   assert.equal((await subscribe(store._id, t1, url)).ok, true);
-  assert.deepEqual(t1.calls.map((c) => c.name), ["SetNotificationPreferences"]);
+  assert.deepEqual(t1.calls.map((c) => c.name), ["GetNotificationPreferences", "SetNotificationPreferences"]);
+  assert.doesNotMatch(t1.calls[1].xml, /ApplicationURL/, "keyset already has a main URL: leave it alone");
   let st = await MessageNotify.findOne({ storeId: store._id }).lean();
   assert.ok(st?.enabledAt);
   assert.equal(st?.error, "");
@@ -185,6 +200,13 @@ test("subscribe / ensureSubscribed: https only, saves outcome, resubscribes on U
     assert.equal(await ensureSubscribed(store._id, t5), null, "not again right away");
     await MessageNotify.updateOne({ storeId: store._id }, { $set: { lastAttemptAt: new Date(Date.now() - 25 * 3600_000) } });
     assert.equal((await ensureSubscribed(store._id, t5))?.ok, true, "retried after a day");
+
+    // a failure from before a restart is retried at once by the new process
+    const t6 = fakeTrading("still failing");
+    assert.equal((await subscribe(store._id, t6, notificationUrl())).ok, false);
+    const t7 = fakeTrading();
+    assert.equal(await ensureSubscribed(store._id, t7), null, "same process: wait a day");
+    assert.equal((await ensureSubscribed(store._id, t7, Date.now() + 1000))?.ok, true, "new process: try again now");
   } finally {
     Object.assign(env, saved);
   }
@@ -265,7 +287,7 @@ test("status API + turn on button", async () => {
 
     const on = await req("/notifications/enable", "POST");
     assert.equal(on.status, 200);
-    assert.deepEqual(t.calls.map((c) => c.name), ["SetNotificationPreferences"]);
+    assert.deepEqual(t.calls.map((c) => c.name), ["GetNotificationPreferences", "SetNotificationPreferences"]);
     s = await (await req("/notifications")).json();
     assert.equal(s.enabled, true);
     assert.equal(s.notifications, 0);
