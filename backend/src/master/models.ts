@@ -17,6 +17,8 @@ const vendorSchema = new Schema(
     leadTimeDays: { type: Number, default: null },
     /** used when a row has no condition column/value */
     defaultCondition: { type: String, default: "" },
+    // mapping / headerRow / sheetName / feed / lastImport below are from before vendors had several sheets:
+    // read once to create the vendor's first VendorSheet (legacySheet in imports.ts), not written any more.
     /** column mapping by header name + where the header is, reused for the next file / feed refresh */
     mapping: { type: Schema.Types.Mixed, default: null },
     headerRow: { type: Number, default: 0 },
@@ -45,10 +47,47 @@ const vendorSchema = new Schema(
 
 export const Vendor = model("MiVendor", vendorSchema);
 
+/** One of a vendor's stock lists (a file or a link). Each keeps its own mapping and its own parts. */
+const vendorSheetSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, required: true },
+    vendorId: { type: Schema.Types.ObjectId, ref: "MiVendor", required: true, index: true },
+    name: { type: String, required: true, trim: true },
+    /** column mapping by header name + where the header is, reused for the next file / feed refresh */
+    mapping: { type: Schema.Types.Mixed, default: null },
+    headerRow: { type: Number, default: 0 },
+    sheetName: { type: String, default: "" },
+    /** optional link to a CSV / Excel file or a Google Sheet, refreshed every `refreshHours` (0 = by hand) */
+    feed: {
+      url: { type: String, default: "" },
+      refreshHours: { type: Number, default: 0 },
+      nextAt: { type: Date, default: null },
+      lockedUntil: { type: Date, default: null },
+      lastError: { type: String, default: "" },
+    },
+    lastImport: {
+      at: { type: Date, default: null },
+      fileName: { type: String, default: "" },
+      mode: { type: String, default: "" },
+      rows: { type: Number, default: 0 },
+      items: { type: Number, default: 0 },
+      skipped: { type: Number, default: 0 },
+      removed: { type: Number, default: 0 },
+    },
+    itemCount: { type: Number, default: 0 },
+  },
+  { timestamps: true },
+);
+vendorSheetSchema.index({ "feed.nextAt": 1 });
+
+export const VendorSheet = model("MiVendorSheet", vendorSheetSchema);
+
 const vendorItemSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, required: true },
     vendorId: { type: Schema.Types.ObjectId, ref: "MiVendor", required: true },
+    /** which of the vendor's sheets the row came from (null only before the vendor's first sheet existed) */
+    sheetId: { type: Schema.Types.ObjectId, ref: "MiVendorSheet", default: null },
     /** merge key: vendor SKU, else the normalized part number + condition */
     key: { type: String, required: true },
     importId: { type: String, default: "" },
@@ -74,6 +113,8 @@ const vendorItemSchema = new Schema(
 vendorItemSchema.index({ userId: 1, partNumbers: 1 });
 vendorItemSchema.index({ vendorId: 1, key: 1 });
 vendorItemSchema.index({ vendorId: 1, importId: 1 });
+vendorItemSchema.index({ sheetId: 1, key: 1 });
+vendorItemSchema.index({ sheetId: 1, importId: 1 });
 
 export const VendorItem = model("MiVendorItem", vendorItemSchema);
 
@@ -83,6 +124,10 @@ const importFileSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, required: true },
     vendorId: { type: Schema.Types.ObjectId, required: true },
+    /** the sheet this file updates (null = it becomes a new sheet when imported) */
+    sheetId: { type: Schema.Types.ObjectId, default: null },
+    /** set when the file came from a link: the new/updated sheet remembers it */
+    url: { type: String, default: "" },
     fileName: { type: String, default: "" },
     size: { type: Number, default: 0 },
     chunks: { type: Number, default: 0 },

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { AddressInfo } from "node:net";
 import { strToU8, zipSync } from "fflate";
-import mongoose from "mongoose";
+import mongoose, { Types } from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../src/app";
 import { encrypt } from "../src/lib/crypto";
@@ -17,7 +17,7 @@ import { syncCatalog } from "../src/master/catalog";
 import { directLink, fetchDeps } from "../src/master/fetchFile";
 import { parseVehicle, rowFits, textFits } from "../src/master/fitmentCheck";
 import { refreshDueFeeds } from "../src/master/imports";
-import { ListingPart, MasterUsage, PartResearch, Vendor, VendorItem } from "../src/master/models";
+import { ListingPart, MasterUsage, PartResearch, Vendor, VendorItem, VendorSheet } from "../src/master/models";
 import { normPn, splitPartNumbers } from "../src/master/partNumbers";
 import { researchDeps } from "../src/master/research";
 import { detectHeaderRow, guessMapping, headersOf, mapRow, parseCsv, parseMoney, parseQuantity, readTables } from "../src/master/sheets";
@@ -152,8 +152,8 @@ const call = async (path: string, method = "GET", body?: unknown, as = cookie) =
   });
   return { status: res.status, json: (await res.json()) as any };
 };
-const upload = async (vendorId: string, name: string, data: Buffer | string) => {
-  const res = await fetch(`${base}/master/vendors/${vendorId}/upload?name=${encodeURIComponent(name)}`, {
+const upload = async (vendorId: string, name: string, data: Buffer | string, sheetId?: string) => {
+  const res = await fetch(`${base}/master/vendors/${vendorId}/upload?name=${encodeURIComponent(name)}${sheetId ? `&sheetId=${sheetId}` : ""}`, {
     method: "POST",
     headers: { cookie, "Content-Type": "application/octet-stream" },
     body: typeof data === "string" ? data : new Uint8Array(data),
@@ -262,20 +262,46 @@ test("vendor sheet: upload, preview with guessed mapping, import, saved mapping 
   assert.deepEqual({ ...applied.json.result, skippedSamples: undefined }, { rows: 4, items: 3, skipped: 1, removed: 0, skippedSamples: undefined });
   assert.deepEqual(applied.json.result.skippedSamples, [5]);
   assert.equal(applied.json.vendor.itemCount, 3);
+  assert.equal(applied.json.sheet.name, "lkq", "the file became the vendor's first sheet");
+  const sheetId = applied.json.sheet.id;
+  assert.deepEqual(applied.json.vendor.sheets.map((x: any) => x.id), [sheetId]);
 
-  // the next file with the same columns maps itself; replace removes what's gone
-  const p2 = await upload(vendorId, "lkq-dec.csv", "Part Number,Alt Numbers,Description,Cond,Stock,Cost,Fits\n90919-02240,,Coil,New,10,18.5,Toyota Camry 2012-2017\n");
+  // the next version of that sheet maps itself; replace removes what's gone from it
+  const p2 = await upload(vendorId, "lkq-dec.csv", "Part Number,Alt Numbers,Description,Cond,Stock,Cost,Fits\n90919-02240,,Coil,New,10,18.5,Toyota Camry 2012-2017\n", sheetId);
   assert.equal(p2.json.mappingFrom, "saved");
+  assert.deepEqual(p2.json.target, { id: sheetId, name: "lkq" });
   const a2 = await call(`/master/imports/${p2.json.fileId}/apply`, "POST", { sheet: p2.json.sheet, headerRow: 0, mapping: p2.json.mapping, mode: "replace" });
   assert.equal(a2.json.result.removed, 3, "every old row is replaced by the new list");
   assert.equal(await VendorItem.countDocuments({ vendorId }), 1);
 
   // merge keeps the rest
-  const p3 = await upload(vendorId, "lkq-add.csv", csv);
+  const p3 = await upload(vendorId, "lkq-add.csv", csv, sheetId);
   await call(`/master/imports/${p3.json.fileId}/apply`, "POST", { sheet: p3.json.sheet, headerRow: 0, mapping: p3.json.mapping, mode: "merge" });
   assert.equal(await VendorItem.countDocuments({ vendorId }), 3);
   const coil: any = await VendorItem.findOne({ vendorId, partNumber: "90919-02240" }).lean();
   assert.equal(coil.quantity, 12, "merge updated the existing row");
+
+  // a second file becomes a second sheet: same layout maps itself, and replacing it leaves the first sheet alone
+  const w2 = await upload(vendorId, "warehouse-2.csv", "Part Number,Alt Numbers,Description,Cond,Stock,Cost,Fits\n12345-AB,,Mirror,Used,2,30,\n");
+  assert.equal(w2.json.target, null);
+  assert.equal(w2.json.mappingFrom, "saved");
+  assert.equal(w2.json.mappingSheet, "lkq");
+  const aw2 = await call(`/master/imports/${w2.json.fileId}/apply`, "POST", { sheet: w2.json.sheet, headerRow: 0, mapping: w2.json.mapping, mode: "replace", name: "Warehouse 2" });
+  assert.equal(aw2.status, 200, JSON.stringify(aw2.json));
+  assert.equal(aw2.json.result.removed, 0, "the first sheet's parts are not touched");
+  assert.deepEqual(aw2.json.vendor.sheets.map((x: any) => [x.name, x.itemCount]), [["lkq", 3], ["Warehouse 2", 1]]);
+  assert.equal(aw2.json.vendor.itemCount, 4);
+  const only2 = await call(`/master/vendors/${vendorId}/items?sheetId=${aw2.json.sheet.id}`);
+  assert.deepEqual(only2.json.items.map((i: any) => i.partNumber), ["12345-AB"]);
+
+  // deleting a sheet removes only its parts
+  const ds = await call(`/master/sheets/${aw2.json.sheet.id}`, "DELETE");
+  assert.equal(ds.json.removed, 1);
+  assert.equal((await call(`/master/vendors/${vendorId}`)).json.vendor.itemCount, 3);
+  // a failed import into a new sheet leaves no empty sheet behind
+  const bad = await upload(vendorId, "empty-numbers.csv", "Part Number,Qty\n,1\n");
+  assert.equal((await call(`/master/imports/${bad.json.fileId}/apply`, "POST", { sheet: bad.json.sheet, headerRow: 0, mapping: bad.json.mapping, mode: "replace" })).status, 400);
+  assert.equal((await call(`/master/vendors/${vendorId}`)).json.vendor.sheets.length, 1);
 
   // another user can't see or use it
   assert.equal((await call(`/master/vendors/${vendorId}`, "GET", undefined, otherCookie)).status, 404);
@@ -396,17 +422,19 @@ test("vendor link: downloaded, mapped once, then refreshed by the worker on sche
   const v = (await call("/master/vendors", "POST", { name: "Feed Vendor" })).json.vendor;
   const p = await call(`/master/vendors/${v.id}/link`, "POST", { url: "https://vendor.test/stock.csv" });
   assert.equal(p.status, 201, JSON.stringify(p.json));
-  await call(`/master/imports/${p.json.fileId}/apply`, "POST", { sheet: p.json.sheet, headerRow: 0, mapping: p.json.mapping, mode: "replace" });
-  await call(`/master/vendors/${v.id}`, "PATCH", { feed: { url: "https://vendor.test/stock.csv", refreshHours: 6 } });
-  await Vendor.updateOne({ _id: v.id }, { $set: { "feed.nextAt": new Date(Date.now() - 1000) } });
+  const applied = await call(`/master/imports/${p.json.fileId}/apply`, "POST", { sheet: p.json.sheet, headerRow: 0, mapping: p.json.mapping, mode: "replace" });
+  const sheet = applied.json.sheet;
+  assert.equal(sheet.feed.url, "https://vendor.test/stock.csv", "the new sheet remembers its link");
+  await call(`/master/sheets/${sheet.id}`, "PATCH", { feed: { url: "https://vendor.test/stock.csv", refreshHours: 6 } });
+  await VendorSheet.updateOne({ _id: sheet.id }, { $set: { "feed.nextAt": new Date(Date.now() - 1000) } });
   body = "SKU,Part #,Qty\nX1,55555-AA,9\nX2,66666-BB,1\n";
   await refreshDueFeeds();
   assert.equal(await VendorItem.countDocuments({ vendorId: v.id }), 2);
-  const after: any = await Vendor.findById(v.id).lean();
+  const after: any = await VendorSheet.findById(sheet.id).lean();
   assert.ok(after.feed.nextAt > new Date(Date.now() + 5 * 3600_000));
   // columns renamed: refuses rather than importing garbage
   body = "Code,Number,Count\nX1,55555-AA,9\n";
-  const bad = await call(`/master/vendors/${v.id}/refresh`, "POST", {});
+  const bad = await call(`/master/sheets/${sheet.id}/refresh`, "POST", {});
   assert.equal(bad.status, 400);
   assert.match(bad.json.error, /columns changed/);
   assert.equal(await VendorItem.countDocuments({ vendorId: v.id }), 2);
@@ -417,6 +445,19 @@ test("vendor link: downloaded, mapped once, then refreshed by the worker on sche
   assert.match(page.json.error, /Anyone with the link/);
 });
 
+test("vendor from before sheets: its list, mapping and link become its first sheet", async () => {
+  const v = await Vendor.create({
+    userId: new Types.ObjectId(userId), name: "Old Vendor", mapping: { partNumber: "Part" }, headerRow: 0,
+    feed: { url: "https://old.test/s.csv", refreshHours: 24 }, lastImport: { at: new Date(), fileName: "old.csv", mode: "replace", rows: 1, items: 1 }, itemCount: 1,
+  });
+  await VendorItem.create({ userId: v.userId, vendorId: v._id, key: "pn:1", partNumber: "11111-AA", partNumbers: ["11111AA"] });
+  const got = await call(`/master/vendors/${v._id}`);
+  assert.equal(got.status, 200);
+  assert.deepEqual(got.json.vendor.sheets.map((x: any) => [x.name, x.itemCount, x.feed.url, x.hasMapping]), [["old.csv", 1, "https://old.test/s.csv", true]]);
+  assert.equal(await VendorItem.countDocuments({ vendorId: v._id, sheetId: got.json.vendor.sheets[0].id }), 1);
+  assert.equal((await call(`/master/vendors/${v._id}`)).json.vendor.sheets.length, 1, "only once");
+});
+
 test("deleting the eBay account removes its index rows; deleting a vendor removes its parts", async () => {
   const del = await call(`/stores/${store._id}`, "DELETE");
   assert.equal(del.status, 200);
@@ -424,4 +465,5 @@ test("deleting the eBay account removes its index rows; deleting a vendor remove
   const dv = await call(`/master/vendors/${vendorId}`, "DELETE");
   assert.equal(dv.status, 200);
   assert.equal(await VendorItem.countDocuments({ vendorId }), 0);
+  assert.equal(await VendorSheet.countDocuments({ vendorId }), 0);
 });
