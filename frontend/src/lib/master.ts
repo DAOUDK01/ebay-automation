@@ -123,6 +123,27 @@ export interface IndexedListing {
   detailsError: string;
 }
 
+export interface LastImport {
+  at: string | null;
+  fileName: string;
+  mode: string;
+  rows: number;
+  items: number;
+  skipped: number;
+  removed: number;
+}
+
+/** One of a vendor's stock lists (a file or a link), with its own column mapping and parts. */
+export interface VendorSheet {
+  id: string;
+  name: string;
+  feed: { url: string; refreshHours: number; nextAt: string | null; lastError: string };
+  hasMapping: boolean;
+  lastImport: LastImport;
+  itemCount: number;
+  createdAt: string;
+}
+
 export interface Vendor {
   id: string;
   name: string;
@@ -130,11 +151,17 @@ export interface Vendor {
   notes: string;
   leadTimeDays: number | null;
   defaultCondition: string;
-  feed: { url: string; refreshHours: number; nextAt: string | null; lastError: string };
-  hasMapping: boolean;
-  lastImport: { at: string | null; fileName: string; mode: string; rows: number; items: number; skipped: number; removed: number };
   itemCount: number;
   createdAt: string;
+  /** on the vendor page */
+  sheets?: VendorSheet[];
+}
+
+/** a row of the vendor list */
+export interface VendorSummary extends Vendor {
+  sheetCount: number;
+  lastImport: LastImport | null;
+  links: { total: number; scheduled: number; failing: number };
 }
 
 export interface VendorItem {
@@ -153,6 +180,7 @@ export interface VendorItem {
   vendorSku: string;
   notes: string;
   extra: Record<string, string>;
+  sheetId?: string | null;
   updatedAt: string;
 }
 
@@ -176,6 +204,8 @@ export type Mapping = Partial<Record<FieldKey, number | number[]>>;
 export interface ImportPreview {
   fileId: string;
   fileName: string;
+  /** the sheet this file updates; null = it becomes a new sheet */
+  target: { id: string; name: string } | null;
   sheets: string[];
   sheet: string;
   headerRow: number;
@@ -184,6 +214,8 @@ export interface ImportPreview {
   dataRowCount: number;
   mapping: Mapping;
   mappingFrom: "saved" | "guess" | "given";
+  /** which of the vendor's sheets the saved mapping came from */
+  mappingSheet: string;
 }
 
 export interface ImportResult {
@@ -197,8 +229,8 @@ export interface ImportResult {
 export const cols = (v: number | number[] | undefined) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 
 /** Send a file to the API as-is (not JSON). */
-export async function uploadFile<T>(path: string, file: File): Promise<T> {
-  const res = await fetch(`/api${path}?name=${encodeURIComponent(file.name)}`, {
+export async function uploadFile<T>(path: string, file: File, query: Record<string, string> = {}): Promise<T> {
+  const res = await fetch(`/api${path}?${new URLSearchParams({ name: file.name, ...query })}`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/octet-stream" },

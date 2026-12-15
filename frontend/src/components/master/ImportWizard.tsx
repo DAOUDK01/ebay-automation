@@ -4,13 +4,28 @@ import { useState } from "react";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, cx } from "@/components/ui";
 import { api } from "@/lib/api";
-import { cols, FIELDS, type FieldKey, type ImportPreview, type ImportResult, type Mapping, type Vendor } from "@/lib/master";
+import { cols, FIELDS, type FieldKey, type ImportPreview, type ImportResult, type Mapping, type Vendor, type VendorSheet } from "@/lib/master";
 
-/** Step 2 of an import: pick the sheet and header row, map columns, choose replace/merge, import. */
-export function ImportWizard({ initial, onDone, onCancel }: { initial: ImportPreview; onDone: (r: ImportResult, v: Vendor) => void; onCancel: () => void }) {
+/**
+ * Step 2 of an import: pick the sheet and header row, map columns, choose replace/merge, import.
+ * A file either updates one of the vendor's sheets (initial.target) or becomes a new sheet (named here).
+ * `queue` = "File 2 of 3" when several files were chosen at once.
+ */
+export function ImportWizard({
+  initial,
+  queue,
+  onDone,
+  onCancel,
+}: {
+  initial: ImportPreview;
+  queue?: string;
+  onDone: (r: ImportResult, v: Vendor, sheet: VendorSheet) => void;
+  onCancel: () => void;
+}) {
   const [p, setP] = useState(initial);
   const [mapping, setMapping] = useState<Mapping>(initial.mapping);
   const [mode, setMode] = useState<"replace" | "merge">("replace");
+  const [name, setName] = useState(initial.fileName.replace(/\.[a-z0-9]+$/i, ""));
   const [busy, setBusy] = useState<string | null>(null);
   const [explanation, setExplanation] = useState("");
 
@@ -48,10 +63,10 @@ export function ImportWizard({ initial, onDone, onCancel }: { initial: ImportPre
   async function apply() {
     setBusy("apply");
     try {
-      const r = await api<{ result: ImportResult; vendor: Vendor }>(`/master/imports/${p.fileId}/apply`, {
-        body: { sheet: p.sheet, headerRow: p.headerRow, mapping, mode },
+      const r = await api<{ result: ImportResult; vendor: Vendor; sheet: VendorSheet }>(`/master/imports/${p.fileId}/apply`, {
+        body: { sheet: p.sheet, headerRow: p.headerRow, mapping, mode, ...(p.target ? {} : { name: name.trim() || undefined }) },
       });
-      onDone(r.result, r.vendor);
+      onDone(r.result, r.vendor, r.sheet);
     } catch (e: any) {
       toast.error(e.message);
       setBusy(null);
@@ -80,14 +95,25 @@ export function ImportWizard({ initial, onDone, onCancel }: { initial: ImportPre
 
   return (
     <Card
-      title={`Map the columns: ${p.fileName}`}
+      title={`${queue ? `${queue}: ` : ""}Map the columns of ${p.fileName}`}
       actions={
         <Button size="sm" variant="ghost" onClick={onCancel}>
-          <X className="h-4 w-4" /> Cancel
+          <X className="h-4 w-4" /> {queue ? "Skip this file" : "Cancel"}
         </Button>
       }
     >
       <div className="space-y-6">
+        {p.target ? (
+          <Alert kind="info">
+            This file updates the sheet <b>{p.target.name}</b>. The vendor&apos;s other sheets are not changed.
+          </Alert>
+        ) : (
+          <div className="max-w-md">
+            <label className="label">New sheet name</label>
+            <input className="input" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder="e.g. Warehouse 2, Headlights" />
+            <p className="mt-0.5 text-xs text-slate-400">This file becomes a new sheet of this vendor. Its other sheets are not changed.</p>
+          </div>
+        )}
         <div className="flex flex-wrap items-end gap-4">
           {p.sheets.length > 1 && (
             <div>
@@ -101,7 +127,11 @@ export function ImportWizard({ initial, onDone, onCancel }: { initial: ImportPre
           )}
           <div className="text-sm text-slate-600">
             {p.dataRowCount.toLocaleString()} rows below the header ·{" "}
-            {p.mappingFrom === "saved" ? <Badge color="green">using this vendor&apos;s saved mapping</Badge> : <Badge>guessed from the column names</Badge>}
+            {p.mappingFrom === "saved" ? (
+              <Badge color="green">using the saved mapping{p.mappingSheet && p.mappingSheet !== p.target?.name ? ` of “${p.mappingSheet}”` : ""}</Badge>
+            ) : (
+              <Badge>guessed from the column names</Badge>
+            )}
           </div>
           <Button size="sm" variant="secondary" className="ml-auto" loading={busy === "claude"} disabled={!!busy && busy !== "claude"} onClick={askClaude}>
             <Sparkles className="h-3.5 w-3.5" /> Let Claude map the columns
@@ -219,13 +249,13 @@ export function ImportWizard({ initial, onDone, onCancel }: { initial: ImportPre
           <label className="flex items-start gap-2 text-sm">
             <input type="radio" className="mt-1" checked={mode === "replace"} onChange={() => setMode("replace")} />
             <span>
-              <b>The vendor&apos;s full stock list.</b> Parts not in this file are removed from this vendor.
+              <b>{p.target ? "This sheet's full list." : "A full list."}</b> Parts of {p.target ? "this sheet" : "the new sheet"} that aren&apos;t in the file are removed.
             </span>
           </label>
           <label className="flex items-start gap-2 text-sm">
             <input type="radio" className="mt-1" checked={mode === "merge"} onChange={() => setMode("merge")} />
             <span>
-              <b>An update.</b> Add and update these parts, keep the vendor&apos;s other parts.
+              <b>An update.</b> Add and update these parts, keep the sheet&apos;s other parts.
             </span>
           </label>
         </div>

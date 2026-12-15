@@ -9,8 +9,8 @@ import { Store, type StoreDocument } from "../models/Store";
 import { enqueue } from "../services/jobs";
 import { loadDetails } from "./catalog";
 import { downloadFile, MAX_FILE_BYTES } from "./fetchFile";
-import { applyImport, loadFile, preview, refreshFeed, saveFile } from "./imports";
-import { ImportChunk, ImportFile, ListingPart, masterSpend, Vendor, VendorItem } from "./models";
+import { applyImport, legacySheet, loadFile, preview, recount, refreshFeed, saveFile, sheetsOf } from "./imports";
+import { ImportChunk, ImportFile, ListingPart, masterSpend, Vendor, VendorItem, VendorSheet } from "./models";
 import { normPn } from "./partNumbers";
 import { researchPart, suggestMappingWithClaude } from "./research";
 import { searchParts } from "./search";
@@ -31,6 +31,12 @@ async function vendorOf(req: Request, id = req.params.vendorId) {
   return v;
 }
 
+async function sheetOf(req: Request, id = req.params.sheetId) {
+  const s = await VendorSheet.findOne({ _id: oid(id, "Sheet"), userId: uid(req) });
+  if (!s) throw new HttpError(404, "Sheet not found");
+  return s;
+}
+
 const httpsUrl = z.string().trim().max(2000).refine((u) => {
   try {
     return new URL(u).protocol === "https:";
@@ -45,22 +51,37 @@ const vendorSchema = z.object({
   notes: z.string().max(2000).optional(),
   leadTimeDays: z.number().int().min(0).max(365).nullable().optional(),
   defaultCondition: z.string().max(60).optional(),
+});
+
+const sheetSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
   feed: z.object({ url: z.union([httpsUrl, z.literal("")]), refreshHours: z.number().int().min(0).max(24 * 30) }).optional(),
 });
 
-const publicVendor = (v: any) => ({
+const publicSheet = (s: any) => ({
+  id: String(s._id),
+  name: s.name,
+  feed: { url: s.feed?.url ?? "", refreshHours: s.feed?.refreshHours ?? 0, nextAt: s.feed?.nextAt ?? null, lastError: s.feed?.lastError ?? "" },
+  hasMapping: !!s.mapping?.partNumber,
+  lastImport: s.lastImport,
+  itemCount: s.itemCount ?? 0,
+  createdAt: s.createdAt,
+});
+
+/** sheets: pass them for the vendor page; the list page leaves them out */
+const publicVendor = (v: any, sheets?: any[]) => ({
   id: String(v._id),
   name: v.name,
   contact: v.contact,
   notes: v.notes,
   leadTimeDays: v.leadTimeDays,
   defaultCondition: v.defaultCondition,
-  feed: { url: v.feed?.url ?? "", refreshHours: v.feed?.refreshHours ?? 0, nextAt: v.feed?.nextAt ?? null, lastError: v.feed?.lastError ?? "" },
-  hasMapping: !!v.mapping?.partNumber,
-  lastImport: v.lastImport,
   itemCount: v.itemCount ?? 0,
   createdAt: v.createdAt,
+  ...(sheets ? { sheets: sheets.map(publicSheet) } : {}),
 });
+
+const fullVendor = async (v: any) => publicVendor(await Vendor.findById(v._id).lean(), await sheetsOf(v));
 
 export function masterRouter() {
   const r = Router();
@@ -160,45 +181,94 @@ export function masterRouter() {
 
   // ------------------------------------------------------------ vendors
   r.get("/vendors", async (req, res) => {
-    res.json({ vendors: (await Vendor.find({ userId: uid(req) }).sort({ name: 1 }).lean()).map(publicVendor) });
+    const vendors = await Vendor.find({ userId: uid(req) }).sort({ name: 1 }).lean();
+    for (const v of vendors) await legacySheet(v);
+    const sheets = await VendorSheet.find({ vendorId: { $in: vendors.map((v) => v._id) } }).sort({ "lastImport.at": -1 }).lean();
+    res.json({
+      vendors: vendors.map((v) => {
+        const mine = sheets.filter((s) => s.vendorId.equals(v._id));
+        const linked = mine.filter((s) => s.feed?.url);
+        return {
+          ...publicVendor(v),
+          sheetCount: mine.length,
+          lastImport: mine.find((s) => s.lastImport?.at)?.lastImport ?? null,
+          links: { total: linked.length, scheduled: linked.filter((s) => s.feed!.refreshHours > 0).length, failing: linked.filter((s) => s.feed!.lastError).length },
+        };
+      }),
+    });
   });
 
   r.post("/vendors", async (req, res) => {
     const body = parseBody(vendorSchema, req.body);
-    const v = await Vendor.create({ ...body, userId: uid(req), feed: { ...(body.feed ?? { url: "", refreshHours: 0 }), nextAt: null } });
-    res.status(201).json({ vendor: publicVendor(v) });
+    const v = await Vendor.create({ ...body, userId: uid(req) });
+    res.status(201).json({ vendor: publicVendor(v, []) });
   });
 
   r.get("/vendors/:vendorId", async (req, res) => {
-    res.json({ vendor: publicVendor(await vendorOf(req)) });
+    res.json({ vendor: await fullVendor(await vendorOf(req)) });
   });
 
   r.patch("/vendors/:vendorId", async (req, res) => {
     const v = await vendorOf(req);
-    const body = parseBody(vendorSchema.partial(), req.body);
-    const { feed, ...rest } = body;
-    Object.assign(v, rest);
-    if (feed) {
-      const changed = feed.url !== v.feed?.url || feed.refreshHours !== v.feed?.refreshHours;
-      v.set("feed.url", feed.url);
-      v.set("feed.refreshHours", feed.refreshHours);
-      if (changed) v.set("feed.nextAt", feed.refreshHours ? new Date(Date.now() + feed.refreshHours * 3600_000) : null);
-    }
+    Object.assign(v, parseBody(vendorSchema.partial(), req.body));
     await v.save();
-    res.json({ vendor: publicVendor(v) });
+    res.json({ vendor: await fullVendor(v) });
   });
 
   r.delete("/vendors/:vendorId", async (req, res) => {
     const v = await vendorOf(req);
     const files = await ImportFile.find({ vendorId: v._id }).select("_id").lean();
-    await Promise.all([VendorItem.deleteMany({ vendorId: v._id }), ImportChunk.deleteMany({ fileId: { $in: files.map((f) => f._id) } }), ImportFile.deleteMany({ vendorId: v._id })]);
+    await Promise.all([
+      VendorItem.deleteMany({ vendorId: v._id }),
+      VendorSheet.deleteMany({ vendorId: v._id }),
+      ImportChunk.deleteMany({ fileId: { $in: files.map((f) => f._id) } }),
+      ImportFile.deleteMany({ vendorId: v._id }),
+    ]);
     await v.deleteOne();
     res.json({ ok: true });
   });
 
+  // ------------------------------------------------------------ a vendor's sheets
+  r.patch("/sheets/:sheetId", async (req, res) => {
+    const s = await sheetOf(req);
+    const { name, feed } = parseBody(sheetSchema, req.body);
+    if (name) s.name = name;
+    if (feed) {
+      const changed = feed.url !== s.feed?.url || feed.refreshHours !== s.feed?.refreshHours;
+      s.set("feed.url", feed.url);
+      s.set("feed.refreshHours", feed.refreshHours);
+      if (changed) s.set("feed.nextAt", feed.refreshHours ? new Date(Date.now() + feed.refreshHours * 3600_000) : null);
+    }
+    await s.save();
+    res.json({ sheet: publicSheet(s) });
+  });
+
+  /** remove one sheet and its parts; the vendor's other sheets stay */
+  r.delete("/sheets/:sheetId", async (req, res) => {
+    const s = await sheetOf(req);
+    const removed = (await VendorItem.deleteMany({ sheetId: s._id })).deletedCount ?? 0;
+    await s.deleteOne();
+    await recount(s.vendorId);
+    res.json({ ok: true, removed });
+  });
+
+  r.post("/sheets/:sheetId/refresh", async (req, res) => {
+    const s = await sheetOf(req);
+    try {
+      const result = await refreshFeed(s);
+      await VendorSheet.updateOne({ _id: s._id }, { $set: { "feed.lastError": "" } });
+      res.json({ result, vendor: await fullVendor(await vendorOf(req, String(s.vendorId))) });
+    } catch (e: any) {
+      await VendorSheet.updateOne({ _id: s._id }, { $set: { "feed.lastError": String(e?.message ?? e).slice(0, 400) } });
+      throw new HttpError(e?.status ?? 400, e?.message ?? String(e));
+    }
+  });
+
   r.get("/vendors/:vendorId/items", async (req, res) => {
     const v = await vendorOf(req);
+    await sheetsOf(v); // older parts get their sheet first, so the sheet filter finds them
     const filter: Record<string, any> = { vendorId: v._id };
+    if (req.query.sheetId) filter.sheetId = oid(req.query.sheetId, "Sheet");
     const q = String(req.query.q ?? "").trim();
     if (q) {
       const n = normPn(q);
@@ -207,33 +277,44 @@ export function masterRouter() {
     if (req.query.show === "in_stock") filter.$and = [{ $or: [{ quantity: { $gt: 0 } }, { quantity: null, inStock: true }] }];
     const p = page(req);
     const [items, total] = await Promise.all([VendorItem.find(filter).sort({ partNumber: 1 }).skip((p - 1) * 50).limit(50).lean(), VendorItem.countDocuments(filter)]);
-    res.json({ total, page: p, pageSize: 50, items: items.map((i: any) => ({ ...i, id: String(i._id), _id: undefined, userId: undefined, vendorId: undefined })) });
+    res.json({
+      total,
+      page: p,
+      pageSize: 50,
+      items: items.map((i: any) => ({ ...i, id: String(i._id), sheetId: i.sheetId ? String(i.sheetId) : null, _id: undefined, userId: undefined, vendorId: undefined })),
+    });
   });
 
   // ------------------------------------------------------------ sheet imports
+  /** the sheet a new file updates (?sheetId / body.sheetId), or null = the file becomes a new sheet */
+  const targetSheet = async (req: Request, v: { _id: Types.ObjectId }, id: unknown) => {
+    if (!id) return null;
+    const s = await sheetOf(req, String(id));
+    if (!s.vendorId.equals(v._id)) throw new HttpError(404, "Sheet not found");
+    return s._id;
+  };
+
   r.post("/vendors/:vendorId/upload", express.raw({ type: () => true, limit: MAX_FILE_BYTES }), async (req, res) => {
     const v = await vendorOf(req);
     const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     const name = String(req.query.name ?? "upload.csv").slice(0, 200);
-    const file = await saveFile(req.userId!, v._id, name, buf);
+    const sheetId = await targetSheet(req, v, req.query.sheetId);
+    const file = await saveFile(req.userId!, v._id, name, buf, { sheetId });
     res.status(201).json(await preview(req.userId!, v, String(file._id)));
   });
 
-  /** load the vendor's sheet link (and remember it) */
+  /** load a sheet link (the sheet remembers it when the file is imported) */
   r.post("/vendors/:vendorId/link", async (req, res) => {
     const v = await vendorOf(req);
-    const { url } = parseBody(z.object({ url: httpsUrl }), req.body);
+    const { url, sheetId: sid } = parseBody(z.object({ url: httpsUrl, sheetId: z.string().optional() }), req.body);
+    const sheetId = await targetSheet(req, v, sid);
     let got;
     try {
       got = await downloadFile(url);
     } catch (e: any) {
       throw new HttpError(400, e?.message ?? String(e));
     }
-    const file = await saveFile(req.userId!, v._id, got.name, got.buf, "link");
-    if (v.feed?.url !== url) {
-      v.set("feed.url", url);
-      await v.save();
-    }
+    const file = await saveFile(req.userId!, v._id, got.name, got.buf, { source: "link", sheetId, url });
     res.status(201).json(await preview(req.userId!, v, String(file._id)));
   });
 
@@ -263,31 +344,37 @@ export function masterRouter() {
   r.post("/imports/:fileId/apply", async (req, res) => {
     const v = await fileVendor(req);
     const body = parseBody(
-      z.object({ sheet: z.string().optional(), headerRow: z.number().int().min(0), mapping: z.record(z.string(), z.any()), mode: z.enum(["replace", "merge"]) }),
+      z.object({
+        sheet: z.string().optional(),
+        headerRow: z.number().int().min(0),
+        mapping: z.record(z.string(), z.any()),
+        mode: z.enum(["replace", "merge"]),
+        /** name for the new vendor sheet (when the file doesn't update an existing one) */
+        name: z.string().trim().max(120).optional(),
+      }),
       req.body,
     );
     const { file, tables } = await loadFile(req.userId!, req.params.fileId);
     const table = tables.find((t) => t.name === body.sheet) ?? tables[0];
     const width = headersOf(table.rows, body.headerRow).length;
-    const result = await applyImport(v, table.rows, {
-      headerRow: body.headerRow,
-      mapping: cleanMapping(body.mapping, width),
-      mode: body.mode,
-      fileName: file.fileName,
-      sheet: table.name,
-    });
-    res.json({ result, vendor: publicVendor(await Vendor.findById(v._id).lean()) });
-  });
+    const mapping = cleanMapping(body.mapping, width);
+    if (mapping.partNumber === undefined) throw new HttpError(400, "Choose the part number column");
 
-  r.post("/vendors/:vendorId/refresh", async (req, res) => {
-    const v = await vendorOf(req);
+    let sheet = file.sheetId ? await VendorSheet.findOne({ _id: file.sheetId, vendorId: v._id }) : null;
+    if (file.sheetId && !sheet) throw new HttpError(404, "That sheet was deleted - upload the file again");
+    const created = !sheet;
+    if (!sheet) {
+      await sheetsOf(v); // a vendor from before sheets keeps its old list as its first sheet
+      sheet = await VendorSheet.create({ userId: v.userId, vendorId: v._id, name: body.name || file.fileName.replace(/\.[a-z0-9]+$/i, "") || "Stock sheet" });
+    }
+    if (file.url && sheet.feed?.url !== file.url) sheet.set("feed.url", file.url);
+    if (sheet.isModified()) await sheet.save();
     try {
-      const result = await refreshFeed(v);
-      await Vendor.updateOne({ _id: v._id }, { $set: { "feed.lastError": "" } });
-      res.json({ result, vendor: publicVendor(await Vendor.findById(v._id).lean()) });
-    } catch (e: any) {
-      await Vendor.updateOne({ _id: v._id }, { $set: { "feed.lastError": String(e?.message ?? e).slice(0, 400) } });
-      throw new HttpError(e?.status ?? 400, e?.message ?? String(e));
+      const result = await applyImport(v, sheet, table.rows, { headerRow: body.headerRow, mapping, mode: body.mode, fileName: file.fileName, sheet: table.name });
+      res.json({ result, sheet: publicSheet(await VendorSheet.findById(sheet._id).lean()), vendor: await fullVendor(v) });
+    } catch (e) {
+      if (created) await VendorSheet.deleteOne({ _id: sheet._id }); // nothing imported: no empty sheet left behind
+      throw e;
     }
   });
 

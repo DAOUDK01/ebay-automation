@@ -6,11 +6,11 @@ import useSWR from "swr";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, Empty, Spinner } from "@/components/ui";
 import { api, fetcher, timeAgo } from "@/lib/api";
-import type { Vendor } from "@/lib/master";
+import type { Vendor, VendorSummary } from "@/lib/master";
 
 export default function VendorsPage() {
   const router = useRouter();
-  const { data, error } = useSWR<{ vendors: Vendor[] }>("/master/vendors", fetcher);
+  const { data, error } = useSWR<{ vendors: VendorSummary[] }>("/master/vendors", fetcher);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
@@ -24,7 +24,7 @@ export default function VendorsPage() {
       const { vendor } = await api<{ vendor: Vendor }>("/master/vendors", {
         body: { name, contact, leadTimeDays: lead.trim() ? Number(lead) : null },
       });
-      toast.success(`${vendor.name} added - now add their stock sheet`);
+      toast.success(`${vendor.name} added - now add their stock sheets`);
       router.push(`/inventory/vendors/${vendor.id}`);
     } catch (err: any) {
       toast.error(err.message);
@@ -72,7 +72,7 @@ export default function VendorsPage() {
         {!data ? (
           <Spinner />
         ) : !data.vendors.length ? (
-          <Empty title="No vendors yet">Add a vendor, then upload their stock sheet (CSV or Excel) or paste a link to it, such as a Google Sheet.</Empty>
+          <Empty title="No vendors yet">Add a vendor, then upload their stock sheets (CSV or Excel) or paste links to them, such as Google Sheets.</Empty>
         ) : (
           <div className="-mx-5 overflow-x-auto">
             <table className="min-w-full text-sm">
@@ -80,8 +80,9 @@ export default function VendorsPage() {
                 <tr>
                   <th className="px-5 py-2">Vendor</th>
                   <th className="px-3 py-2 text-right">Parts</th>
+                  <th className="px-3 py-2 text-right">Sheets</th>
                   <th className="px-3 py-2">Last import</th>
-                  <th className="px-3 py-2">Sheet link</th>
+                  <th className="px-3 py-2">Sheet links</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -94,16 +95,15 @@ export default function VendorsPage() {
                       <div className="text-xs text-slate-500">{[v.contact, v.leadTimeDays !== null && `${v.leadTimeDays} day lead time`].filter(Boolean).join(" · ")}</div>
                     </td>
                     <td className="px-3 py-2 text-right font-semibold">{v.itemCount.toLocaleString()}</td>
+                    <td className="px-3 py-2 text-right text-slate-600">{v.sheetCount}</td>
                     <td className="px-3 py-2 text-slate-600">{v.lastImport?.at ? `${timeAgo(v.lastImport.at)} · ${v.lastImport.fileName}` : <span className="text-slate-400">never</span>}</td>
                     <td className="px-3 py-2">
-                      {v.feed.url ? (
-                        v.feed.lastError ? (
-                          <Badge color="red">failing</Badge>
-                        ) : v.feed.refreshHours ? (
-                          <Badge color="green">every {v.feed.refreshHours}h</Badge>
-                        ) : (
-                          <Badge>by hand</Badge>
-                        )
+                      {v.links.total ? (
+                        <div className="flex flex-wrap gap-1">
+                          {v.links.failing > 0 && <Badge color="red">{v.links.failing} failing</Badge>}
+                          {v.links.scheduled > 0 && <Badge color="green">{v.links.scheduled} automatic</Badge>}
+                          {v.links.total - v.links.scheduled > 0 && <Badge>{v.links.total - v.links.scheduled} by hand</Badge>}
+                        </div>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
