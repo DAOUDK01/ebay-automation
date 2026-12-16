@@ -342,10 +342,10 @@ const PB = (() => {
         <div><div class="d-g-big">If it fits, it's yours. If it doesn't, it's ours.</div>${s.guarantee ? `<div class="d-muted">${esc(s.guarantee)}</div>` : ""}</div>
       </section>` : ""}
 
-      <section class="d-two d-gap6">
-        ${hasBank ? `<div>${label("Bank details", "تفاصيل البنك")}<table class="d-bank"><tbody>${bankRows}</tbody></table></div>` : "<div></div>"}
-        ${terms ? `<div>${label("Terms & conditions", "الشروط والأحكام")}<div class="d-terms">${!invoice && q.validityDays > 0 ? esc(`This quotation is valid for ${q.validityDays} working days.\n`) : ""}${esc(terms)}</div></div>` : ""}
-      </section>
+      ${hasBank || terms ? `<section class="d-two d-gap6">
+        ${hasBank ? `<div>${label("Bank details", "تفاصيل البنك")}<table class="d-bank"><tbody>${bankRows}</tbody></table></div>` : ""}
+        ${terms ? `<div${hasBank ? "" : ' class="d-full"'}>${label("Terms & conditions", "الشروط والأحكام")}<div class="d-terms">${!invoice && q.validityDays > 0 ? esc(`This quotation is valid for ${q.validityDays} working days.\n`) : ""}${esc(terms)}</div></div>` : ""}
+      </section>` : ""}
 
       ${q.notes ? `<section class="d-notes">${label("Notes")}<div class="d-pre">${esc(q.notes)}</div></section>` : ""}
 
