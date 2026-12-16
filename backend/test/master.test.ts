@@ -292,7 +292,8 @@ test("vendor sheet: upload, preview with guessed mapping, import, saved mapping 
   const coil: any = await VendorItem.findOne({ vendorId, partNumber: "90919-02240" }).lean();
   assert.equal(coil.quantity, 12, "merge updated the existing row");
   // a part listed twice in one file: one row, the last one wins
-  const p3b = await upload(vendorId, "lkq-twice.csv", "Part Number,Alt Numbers,Description,Cond,Stock,Cost,Fits\n90919-02240,,Coil,New,5,18.5,\n90919-02240,,Coil,New,12,18.5,\n", sheetId);
+  // (the fitment stays as before: the vehicle-check test below relies on it)
+  const p3b = await upload(vendorId, "lkq-twice.csv", "Part Number,Alt Numbers,Description,Cond,Stock,Cost,Fits\n90919-02240,,Coil,New,5,18.5,Toyota Camry 2012-2017\n90919-02240,,Coil,New,12,18.5,Toyota Camry 2012-2017\n", sheetId);
   await call(`/master/imports/${p3b.json.fileId}/apply`, "POST", { sheet: p3b.json.sheet, headerRow: 0, mapping: p3b.json.mapping, mode: "merge" });
   assert.equal(await VendorItem.countDocuments({ vendorId }), 3);
   assert.equal(((await VendorItem.findOne({ vendorId, partNumber: "90919-02240" }).lean()) as any).quantity, 12, "the last row won");

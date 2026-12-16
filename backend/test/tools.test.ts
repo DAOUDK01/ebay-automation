@@ -208,4 +208,6 @@ test("vendor stock list: stock / condition / cost filters, sorting, page sizes, 
   const facets = await call(`/master/vendors/${strict!._id}/facets`);
   assert.equal(facets.status, 200);
   assert.ok(Array.isArray(facets.json.conditions));
+  assert.equal(facets.json.sampled, false, "a small vendor: every row counted");
+  assert.ok(facets.json.conditions.every((c: any) => typeof c.count === "number"));
 });
