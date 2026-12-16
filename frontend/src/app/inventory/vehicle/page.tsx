@@ -25,6 +25,7 @@ interface EbayRow {
 interface VendorRow {
   id: string;
   vendorName: string;
+  supplier: string;
   leadTimeDays: number | null;
   partNumber: string;
   title: string;
@@ -86,7 +87,7 @@ function ByVehicle() {
     downloadCsv(`parts-${car.replace(/\s+/g, "-").toLowerCase() || "vehicle"}.csv`, [
       ["Source", "Where", "Title", "Part numbers", "Condition", "Quantity", "Price", "Vendor cost", "Fit", "Link"],
       ...ebay.map((r) => ["eBay", r.storeName, r.title, r.partNumbers.join(" "), r.condition, r.quantity, r.price, "", FIT[r.fits].label, r.url]),
-      ...vendor.map((r) => ["Vendor", r.vendorName, r.title, r.partNumber, r.condition, r.quantity ?? (r.inStock ? "in stock" : ""), r.price, r.cost, FIT[r.fits].label, ""]),
+      ...vendor.map((r) => ["Vendor", r.supplier ? `${r.vendorName} → ${r.supplier}` : r.vendorName, r.title, r.partNumber, r.condition, r.quantity ?? (r.inStock ? "in stock" : ""), r.price, r.cost, FIT[r.fits].label, ""]),
     ]);
   }
 
@@ -226,7 +227,8 @@ function ByVehicle() {
                         <div className="text-xs text-slate-600">{r.title}</div>
                       </td>
                       <td className="table-td">
-                        {r.vendorName}
+                        <span className="font-medium text-slate-800">{r.supplier || r.vendorName}</span>
+                        {r.supplier && <div className="text-xs text-slate-500">{r.vendorName}</div>}
                         {r.leadTimeDays !== null && <div className="text-xs text-slate-500">{r.leadTimeDays} days</div>}
                       </td>
                       <td className="table-td max-w-xs text-xs text-slate-600">{r.fitment || "—"}</td>

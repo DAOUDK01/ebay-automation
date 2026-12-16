@@ -6,6 +6,7 @@ import { ListingPart, Vendor, VendorItem } from "./models";
 import { dedupe, normPn, splitPartNumbers } from "./partNumbers";
 import { vendorRowInStock } from "./search";
 import { canonicalMake, makeRegex, modelWord, PART_SYNONYMS, partRegex } from "./synonyms";
+import { suppliersFor, supplierLabel } from "./suppliers";
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const wordRx = (w: string) => new RegExp(`(?:^|[^a-z0-9])${esc(w.trim()).replace(/\\? /g, "[\\s-]?")}`, "i");
@@ -85,9 +86,10 @@ export async function partsForVehicle(userId: Types.ObjectId | string, q: Vehicl
   const carCond = [{ fitment: makeRx }, ...(modelRx ? [{ fitment: modelRx }] : [])];
   const carTitle = [{ title: makeRx }, ...(modelRx ? [{ title: modelRx }] : [])];
   const items = await VendorItem.find({ userId, $and: [{ $or: [{ $and: carCond }, { $and: carTitle }] }, ...(partRx ? [{ title: partRx }] : [])] })
-    .select("vendorId partNumber altPartNumbers title condition quantity inStock cost price fitment")
+    .select("vendorId sheetId partNumber altPartNumbers title condition quantity inStock cost price fitment")
     .limit(300)
     .lean();
+  const sups = await suppliersFor(items as any[]);
   const vendor = [];
   for (const v of items as any[]) {
     let fits: "likely" | "check" = "check";
@@ -97,8 +99,10 @@ export async function partsForVehicle(userId: Types.ObjectId | string, q: Vehicl
       if (spans.length) fits = "likely";
     } else fits = "likely";
     const vd = vendors.get(String(v.vendorId));
+    const sup = v.sheetId ? sups.get(String(v.sheetId)) : undefined;
     vendor.push({
-      id: String(v._id), vendorId: String(v.vendorId), vendorName: vd?.name ?? "", leadTimeDays: vd?.leadTimeDays ?? null, partNumber: v.partNumber,
+      id: String(v._id), vendorId: String(v.vendorId), vendorName: vd?.name ?? "", supplier: sup?.supplier ?? "",
+      leadTimeDays: sup?.leadTimeDays ?? vd?.leadTimeDays ?? null, partNumber: v.partNumber,
       title: v.title, condition: v.condition, quantity: v.quantity, inStock: vendorRowInStock(v, vd?.noQuantityMeans), cost: v.cost, price: v.price,
       fitment: String(v.fitment ?? "").slice(0, 200), fits, family: partFamily(`${v.title}`),
     });
@@ -179,8 +183,9 @@ export async function bulkLookup(userId: Types.ObjectId | string, text: string):
     ListingPart.find({ storeId: { $in: ids }, $or: [{ partNumbers: { $in: norms } }, { skuNorm: { $in: norms } }] })
       .select("storeId itemId title price quantity status url partNumbers skuNorm")
       .lean(),
-    VendorItem.find({ userId, partNumbers: { $in: norms } }).select("vendorId partNumbers quantity inStock cost").limit(20000).lean(),
+    VendorItem.find({ userId, partNumbers: { $in: norms } }).select("vendorId sheetId partNumbers quantity inStock cost").limit(20000).lean(),
   ]);
+  const sups = await suppliersFor(items as any[]);
   const rows = list.map((input): BulkRow => {
     const n = normPn(input);
     const ls = (listings as any[]).filter((l) => l.status === "active" && ((l.partNumbers ?? []).includes(n) || l.skuNorm === n));
@@ -191,6 +196,7 @@ export async function bulkLookup(userId: Types.ObjectId | string, text: string):
     const byCost = (list: any[]) => list.filter((v) => v.cost != null).sort((a, b) => a.cost - b.cost)[0];
     const cheapest = byCost(inStock) ?? inStock[0] ?? byCost(vs);
     const vd = cheapest ? vendors.get(String(cheapest.vendorId)) : undefined;
+    const sup = cheapest?.sheetId ? sups.get(String(cheapest.sheetId)) : undefined;
     const ebayQuantity = live.reduce((a, l) => a + (l.quantity ?? 0), 0);
     return {
       input,
@@ -204,9 +210,9 @@ export async function bulkLookup(userId: Types.ObjectId | string, text: string):
       storeName: best ? (name.get(String(best.storeId)) ?? "") : "",
       vendorRows: inStock.length,
       vendorQuantity: inStock.reduce((a, v) => a + Math.max(0, v.quantity ?? 0), 0),
-      bestVendor: vd?.name ?? "",
+      bestVendor: vd ? supplierLabel(vd.name, sup?.supplier ?? "") : "",
       bestVendorCost: cheapest?.cost ?? null,
-      bestVendorLeadTime: vd?.leadTimeDays ?? null,
+      bestVendorLeadTime: sup?.leadTimeDays ?? vd?.leadTimeDays ?? null,
       bestVendorInStock: !!cheapest && inStock.includes(cheapest),
       margin: best?.price != null && cheapest?.cost != null ? Math.round((best.price - cheapest.cost) * 100) / 100 : null,
     };
@@ -243,8 +249,9 @@ export async function margins(userId: Types.ObjectId | string, opts: { filter?: 
   const pns = [...new Set((listings as any[]).flatMap((l) => l.partNumbers as string[]))];
   const vendors = await vendorsOf(userId);
   const items = pns.length
-    ? await VendorItem.find({ userId, partNumbers: { $in: pns }, cost: { $ne: null } }).select("vendorId partNumber partNumbers cost quantity inStock").limit(50000).lean()
+    ? await VendorItem.find({ userId, partNumbers: { $in: pns }, cost: { $ne: null } }).select("vendorId sheetId partNumber partNumbers cost quantity inStock").limit(50000).lean()
     : [];
+  const sups = await suppliersFor(items as any[]);
   const byPn = new Map<string, any[]>();
   for (const v of items as any[]) for (const p of v.partNumbers as string[]) (byPn.get(p) ?? byPn.set(p, []).get(p)!).push(v);
 
@@ -268,7 +275,10 @@ export async function margins(userId: Types.ObjectId | string, opts: { filter?: 
     const margin = Math.round((l.price - best.cost) * 100) / 100;
     rows.push({
       storeName: name.get(String(l.storeId)) ?? "", itemId: l.itemId, title: l.title, url: l.url, price: l.price, quantity: l.quantity,
-      partNumber: bestPn, vendorName: vendors.get(String(best.vendorId))?.name ?? "", vendorCost: best.cost, vendorInStock: bestStock,
+      partNumber: bestPn,
+      vendorName: supplierLabel(vendors.get(String(best.vendorId))?.name ?? "", best.sheetId ? (sups.get(String(best.sheetId))?.supplier ?? "") : ""),
+      vendorCost: best.cost,
+      vendorInStock: bestStock,
       margin, marginPct: Math.round((margin / l.price) * 1000) / 10,
     });
   }

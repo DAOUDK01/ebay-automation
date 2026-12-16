@@ -58,11 +58,16 @@ const vendorSchema = z.object({
 const sheetSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   feed: z.object({ url: z.union([httpsUrl, z.literal("")]), refreshHours: z.number().int().min(0).max(24 * 30) }).optional(),
+  /** the supplier's own lead time / contact (null / "" = use the vendor's) */
+  leadTimeDays: z.number().int().min(0).max(365).nullable().optional(),
+  contact: z.string().max(300).optional(),
 });
 
 const publicSheet = (s: any, unmappedQuantity = "") => ({
   id: String(s._id),
   name: s.name,
+  leadTimeDays: s.leadTimeDays ?? null,
+  contact: s.contact ?? "",
   /** a column that looks like stock / quantity but isn't mapped (so every row's stock is unknown) */
   unmappedQuantity,
   feed: { url: s.feed?.url ?? "", refreshHours: s.feed?.refreshHours ?? 0, nextAt: s.feed?.nextAt ?? null, lastError: s.feed?.lastError ?? "" },
@@ -278,8 +283,10 @@ export function masterRouter() {
   // ------------------------------------------------------------ a vendor's sheets
   r.patch("/sheets/:sheetId", async (req, res) => {
     const s = await sheetOf(req);
-    const { name, feed } = parseBody(sheetSchema, req.body);
+    const { name, feed, leadTimeDays, contact } = parseBody(sheetSchema, req.body);
     if (name) s.name = name;
+    if (leadTimeDays !== undefined) s.leadTimeDays = leadTimeDays;
+    if (contact !== undefined) s.contact = contact;
     if (feed) {
       const changed = feed.url !== s.feed?.url || feed.refreshHours !== s.feed?.refreshHours;
       s.set("feed.url", feed.url);

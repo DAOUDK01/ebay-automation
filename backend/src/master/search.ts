@@ -7,6 +7,7 @@ import { parseVehicle, rowFits, textFits } from "./fitmentCheck";
 import { ListingPart, PartResearch, Vendor, VendorItem } from "./models";
 import { isLetterCode, isPartNumberLike, normPn } from "./partNumbers";
 import { makeRegex, MAKE_ALIASES, PART_SYNONYMS, partRegex } from "./synonyms";
+import { suppliersFor, supplierLabel } from "./suppliers";
 
 /** a vendor row counts as available: a quantity above 0, "in stock", or no stock info at a vendor whose sheet lists what it has */
 export const vendorRowInStock = (d: { quantity?: number | null; inStock?: boolean | null }, noQuantityMeans = "in_stock") =>
@@ -72,6 +73,10 @@ export interface VendorHit {
   via: string;
   vendorId: string;
   vendorName: string;
+  /** the supplier (sheet) inside a group vendor, "" when the vendor has one sheet */
+  supplier: string;
+  sheetId: string;
+  /** the supplier's lead time, else the vendor's */
   leadTimeDays: number | null;
   id: string;
   partNumber: string;
@@ -205,15 +210,19 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
     detailsLoaded: !!d.detailsAt && !d.detailsError,
     fits: vehicle && d.compatCount ? (d.compat as CompatRow[]).some((r) => rowFits(r, vehicle)) : null,
   }));
+  const suppliers = await suppliersFor([...items.values()].map((x) => x.doc));
   const vendorHits: VendorHit[] = [...items.values()].map(({ doc: d, match, via }) => {
     const v = vendorOf.get(String(d.vendorId));
+    const sup = d.sheetId ? suppliers.get(String(d.sheetId)) : undefined;
     return {
       source: "vendor",
       match,
       via,
       vendorId: String(d.vendorId),
       vendorName: v?.name ?? "",
-      leadTimeDays: v?.leadTimeDays ?? null,
+      supplier: sup?.supplier ?? "",
+      sheetId: d.sheetId ? String(d.sheetId) : "",
+      leadTimeDays: sup?.leadTimeDays ?? v?.leadTimeDays ?? null,
       id: String(d._id),
       partNumber: d.partNumber,
       altPartNumbers: d.altPartNumbers ?? [],
@@ -253,7 +262,7 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
       }
     }
   }
-  const vendorText = liveV.filter((h) => h.fitment).slice(0, 20).map((h) => ({ vendorName: h.vendorName, partNumber: h.partNumber, text: h.fitment }));
+  const vendorText = liveV.filter((h) => h.fitment).slice(0, 20).map((h) => ({ vendorName: supplierLabel(h.vendorName, h.supplier), partNumber: h.partNumber, text: h.fitment }));
 
   let vehicleOut: SearchResult["vehicle"] = null;
   if (vehicle) {

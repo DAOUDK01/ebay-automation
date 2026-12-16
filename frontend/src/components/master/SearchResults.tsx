@@ -235,7 +235,8 @@ function VendorsCard({ hits, showFit }: { hits: VendorHit[]; showFit: boolean })
                     <MatchBadge m={h.match} via={h.via} />
                   </td>
                   <td className="px-3 py-2 align-top">
-                    <div className="font-medium text-slate-800">{h.vendorName}</div>
+                    <div className="font-medium text-slate-800">{h.supplier || h.vendorName}</div>
+                    {h.supplier && <div className="text-xs text-slate-500">{h.vendorName}</div>}
                     <div className="text-xs text-slate-500">
                       {[h.leadTimeDays !== null && `${h.leadTimeDays} day lead time`, h.location, `updated ${timeAgo(h.updatedAt)}`].filter(Boolean).join(" · ")}
                     </div>

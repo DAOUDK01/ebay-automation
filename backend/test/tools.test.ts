@@ -11,7 +11,7 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../src/app";
 import { encrypt } from "../src/lib/crypto";
 import { parseVehicle, rowFits, textFits, yearSpans } from "../src/master/fitmentCheck";
-import { ListingPart, Vendor, VendorItem } from "../src/master/models";
+import { ListingPart, Vendor, VendorItem, VendorSheet } from "../src/master/models";
 import { keywordConditions, vendorRowInStock } from "../src/master/search";
 import { canonicalMake, partRegex, partVariants } from "../src/master/synonyms";
 import { partFamily } from "../src/master/tools";
@@ -153,4 +153,34 @@ test("margins: listings below cost and thin margins flagged", async () => {
   assert.deepEqual(r.json.rows.map((x: any) => [x.itemId, x.margin, x.marginPct]), [["1", -21, -11.1], ["3", 7, 28]]);
   const neg = await call("/master/margins?filter=negative");
   assert.deepEqual(neg.json.rows.map((x: any) => x.itemId), ["1"]);
+});
+
+test("suppliers inside a vendor: one sheet per supplier, named in every match with its own lead time", async () => {
+  const strict = await Vendor.findOne({ name: "Strict Vendor" });
+  const [gulf, fze] = await VendorSheet.create([
+    { userId, vendorId: strict!._id, name: "Gulf Spares", leadTimeDays: 2 },
+    { userId, vendorId: strict!._id, name: "AutoParts FZE" },
+  ]);
+  await VendorItem.updateMany({ vendorId: strict!._id, key: { $in: ["c", "d"] } }, { $set: { sheetId: gulf._id } });
+  await VendorItem.updateMany({ vendorId: strict!._id, key: "e" }, { $set: { sheetId: fze._id } });
+
+  const s = await call("/master/search?q=90919-02240");
+  const coil = s.json.vendorItems.find((v: any) => v.partNumber === "90919-02240");
+  assert.equal(coil.vendorName, "Strict Vendor");
+  assert.equal(coil.supplier, "Gulf Spares");
+  assert.equal(coil.leadTimeDays, 2, "the supplier's own lead time");
+  const civic = await call("/master/search?q=33100-TBA-A01");
+  const aftermarket = civic.json.vendorItems.find((v: any) => v.title === "Head lamp aftermarket");
+  assert.equal(aftermarket.supplier, "AutoParts FZE");
+  assert.equal(aftermarket.leadTimeDays, 5, "no own lead time: the vendor's");
+
+  const bulk = await call("/master/bulk", "POST", { text: "33100-TBA-A01" });
+  assert.equal(bulk.json.rows[0].bestVendor, "Strict Vendor → Gulf Spares");
+  // a vendor with a single sheet shows no supplier name
+  const black = await call("/master/search?q=84196789");
+  assert.equal(black.json.vendorItems.find((v: any) => v.title === "Lamp, tail RH").supplier, "");
+
+  // only that supplier's parts on the vendor page
+  const only = await call(`/master/vendors/${strict!._id}/items?sheetId=${gulf._id}`);
+  assert.deepEqual(only.json.items.map((i: any) => i.partNumber).sort(), ["33100-TBA-A01", "90919-02240"]);
 });
