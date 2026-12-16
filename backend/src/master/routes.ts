@@ -383,14 +383,20 @@ export function masterRouter() {
   /** the vendor's condition values, for the filter (big vendors: a sample is enough) */
   r.get("/vendors/:vendorId/facets", async (req, res) => {
     const v = await vendorOf(req);
+    // big vendors: the values come from the first rows only, so counts would be wrong - they're left out
+    const SAMPLE = 200_000;
+    const sampled = (v.itemCount ?? 0) > SAMPLE;
     const rows = await VendorItem.aggregate([
       { $match: { vendorId: v._id } },
-      { $limit: 200_000 },
+      { $limit: SAMPLE },
       { $group: { _id: { $toLower: { $trim: { input: { $ifNull: ["$condition", ""] } } } }, n: { $sum: 1 }, label: { $first: "$condition" } } },
       { $sort: { n: -1 } },
       { $limit: 30 },
     ]).option({ maxTimeMS: 15_000, allowDiskUse: true });
-    res.json({ conditions: rows.map((r) => ({ value: r._id ? String(r.label).trim() : "-", label: r._id ? String(r.label).trim() : "(no condition)", count: r.n })) });
+    res.json({
+      sampled,
+      conditions: rows.map((r) => ({ value: r._id ? String(r.label).trim() : "-", label: r._id ? String(r.label).trim() : "(no condition)", count: sampled ? null : r.n })),
+    });
   });
 
   // ------------------------------------------------------------ sheet imports

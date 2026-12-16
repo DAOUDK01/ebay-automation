@@ -620,7 +620,7 @@ function StockCard({
   const { data, error, isLoading } = useSWR<{ items: VendorItem[]; total: number; page: number; pageSize: number }>(`/master/vendors/${vendor.id}/items?${params}`, fetcher, {
     keepPreviousData: true,
   });
-  const { data: facets } = useSWR<{ conditions: { value: string; label: string; count: number }[] }>(`/master/vendors/${vendor.id}/facets?v=${version}`, fetcher, {
+  const { data: facets } = useSWR<{ sampled?: boolean; conditions: { value: string; label: string; count: number | null }[] }>(`/master/vendors/${vendor.id}/facets?v=${version}`, fetcher, {
     revalidateOnFocus: false,
   });
   const sheetName = (id: string | null | undefined) => sheets.find((s) => s.id === id)?.name ?? "";
@@ -676,7 +676,8 @@ function StockCard({
             <option value="">Any condition</option>
             {(facets?.conditions ?? []).map((c) => (
               <option key={c.value} value={c.value}>
-                {c.label} ({c.count.toLocaleString()})
+                {c.label}
+                {c.count !== null ? ` (${c.count.toLocaleString()})` : ""}
               </option>
             ))}
           </select>
