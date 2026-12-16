@@ -9,7 +9,7 @@ const TABS = [
   { href: "/inventory", label: "Search parts" },
   { href: "/inventory/vehicle", label: "By vehicle" },
   { href: "/inventory/bulk", label: "Bulk lookup" },
-  { href: "/inventory/margins", label: "Price & margin" },
+  // Price & margin (/inventory/margins) is hidden for now; the page still works if opened directly
   { href: "/inventory/listings", label: "eBay listings" },
   { href: "/inventory/vendors", label: "Vendors" },
 ];
