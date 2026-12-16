@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "PartsBazar360 Quotations",
+  "short_name": "PB360 Quotes",
+  "version": "1.0.0",
+  "description": "Make PartsBazar360 quotations and tax invoices for buyers, print or save them as PDF, and send them on WhatsApp. Works offline.",
+  "permissions": ["storage", "unlimitedStorage"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_title": "PartsBazar360 Quotations",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+}
