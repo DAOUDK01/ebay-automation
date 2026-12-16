@@ -1,5 +1,5 @@
 "use client";
-import { ExternalLink, Loader2, MessageCircle, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
+import { ExternalLink, FileText, Loader2, MessageCircle, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
@@ -212,6 +212,7 @@ function AddLead({ onAdded, onCancel }: { onAdded: (l: Lead) => void; onCancel: 
 }
 
 function LeadDetail({ id, team, onChanged, onClose }: { id: string; team: string[]; onChanged: () => void; onClose: () => void }) {
+  const router = useRouter();
   const { data, error, mutate } = useSWR<{ lead: Lead; messages: LeadMessage[] }>(`/leads/${id}`, fetcher, { refreshInterval: 15_000 });
   const [edit, setEdit] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<string | null>(null);
@@ -301,6 +302,25 @@ function LeadDetail({ id, team, onChanged, onClose }: { id: string; team: string
               <MessageCircle className="h-4 w-4" /> Open chat in WATI
             </a>
           )}
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={busy === "quote"}
+            disabled={!!busy}
+            title="New quotation with this customer, car and the parts we found"
+            onClick={async () => {
+              setBusy("quote");
+              try {
+                const { quote } = await api<{ quote: { id: string } }>("/quotes", { body: { leadId: id } });
+                router.push(`/quotes/${quote.id}`);
+              } catch (e: any) {
+                toast.error(e.message);
+                setBusy(null);
+              }
+            }}
+          >
+            <FileText className="h-4 w-4" /> Make quotation
+          </Button>
           <Button size="sm" variant="ghost" onClick={remove} aria-label="Delete lead">
             <Trash2 className="h-4 w-4" />
           </Button>
