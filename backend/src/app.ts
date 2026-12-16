@@ -14,6 +14,7 @@ import storeRoutes from "./routes/stores";
 import { mountModules } from "./modules";
 import { masterRouter } from "./master/routes";
 import { leadsRouter, watiWebhookRouter } from "./leads/routes";
+import { quotesRouter } from "./quotes/routes";
 
 export function createApp() {
   const app = express();
@@ -35,6 +36,7 @@ export function createApp() {
   app.use("/api/master", requireAuth, masterRouter()); // Master Inventory (all accounts of the user)
   app.use("/api/wati/webhook", watiWebhookRouter()); // WATI posts WhatsApp messages here (secret key in the URL)
   app.use("/api/leads", requireAuth, leadsRouter()); // WhatsApp lead inbox
+  app.use("/api/quotes", requireAuth, quotesRouter()); // quotations and tax invoices
   mountModules(app); // orders, returns, messages, ... (src/modules/*)
   app.use("/api/stores", requireAuth, storeRoutes);
 
