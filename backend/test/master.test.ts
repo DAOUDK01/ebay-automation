@@ -18,7 +18,7 @@ import { directLink, fetchDeps } from "../src/master/fetchFile";
 import { parseVehicle, rowFits, textFits } from "../src/master/fitmentCheck";
 import { refreshDueFeeds } from "../src/master/imports";
 import { ListingPart, MasterUsage, PartResearch, Vendor, VendorItem, VendorSheet } from "../src/master/models";
-import { normPn, splitPartNumbers } from "../src/master/partNumbers";
+import { isLetterCode, normPn, splitPartNumbers } from "../src/master/partNumbers";
 import { researchDeps } from "../src/master/research";
 import { detectHeaderRow, guessMapping, headersOf, mapRow, parseCsv, parseMoney, parseQuantity, readTables } from "../src/master/sheets";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../src/models/Store";
@@ -63,6 +63,17 @@ test("header row found below a title block; mapping guessed from names and value
   assert.equal(r.quantity, null);
   assert.equal(r.cost, 1045.5);
   assert.equal(mapRow(["A3", "", "", "No number", "1", ""], m, headers), null);
+});
+
+test("part number column: a maker's letter code (FEBEST KSB-PICF) is kept, words are not", () => {
+  assert.ok(isLetterCode("KSB-PICF") && isLetterCode("HB-FK"));
+  assert.ok(!isLetterCode("Headlight") && !isLetterCode("Front-Left") && !isLetterCode("N-A") && !isLetterCode("FRONT"));
+  const headers = ["Reference", "OEM numbers", "Description"];
+  const m = { partNumber: 0, altPartNumbers: [1], title: 2 };
+  const r = mapRow(["KSB-PICF", "54812-07100", "front stabilizer bar bush"], m, headers)!;
+  assert.equal(r.partNumber, "KSB-PICF");
+  assert.deepEqual(r.partNumbers, ["KSBPICF", "5481207100"]);
+  assert.equal(mapRow(["Front bumper", "", "no code"], m, headers), null);
 });
 
 test("quantities and money in vendor formats", () => {

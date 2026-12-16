@@ -16,6 +16,15 @@ export function isPartNumberLike(raw: string): boolean {
 }
 
 /**
+ * A maker's own code with no digits, e.g. FEBEST "KSB-PICF", "HB-FK": capital letters joined by hyphens.
+ * Only trusted where the column or the search already says it is a part number (plain words never match).
+ */
+export function isLetterCode(raw: string): boolean {
+  const v = String(raw ?? "").trim();
+  return /^[A-Z]{1,12}(?:-[A-Z]{1,12})+$/.test(v) && normPn(v).length >= 4;
+}
+
+/**
  * Part numbers listed in one sheet cell: "12345-ABC, 67890; 555/666" or one per line.
  * Spaces split only when every piece is a full-length part number on its own ("90919-02240 90919-02239"),
  * so a number written with spaces ("90919 02240") stays one number.

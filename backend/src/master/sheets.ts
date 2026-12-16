@@ -3,7 +3,7 @@
  * vendor items. Pure functions except readTable (Excel parsing) - all unit-testable.
  */
 import readXlsxFile from "read-excel-file/node";
-import { dedupe, normPn, splitPartNumbers } from "./partNumbers";
+import { dedupe, isLetterCode, normPn, splitPartNumbers } from "./partNumbers";
 
 export type Cell = string;
 export type Table = Cell[][];
@@ -273,7 +273,9 @@ export interface MappedRow {
 export function mapRow(row: Cell[], m: Mapping, headers: string[]): MappedRow | null {
   const one = (f: Field) => cols(m[f]).map((i) => (row[i] ?? "").trim()).filter(Boolean).join(" ");
   const many = (f: Field) => cols(m[f]).map((i) => (row[i] ?? "").trim()).filter(Boolean);
-  const primary = splitPartNumbers(one("partNumber"));
+  const pnCell = one("partNumber");
+  // a code without digits counts here: the user chose this column as the part number
+  const primary = splitPartNumbers(pnCell).length ? splitPartNumbers(pnCell) : isLetterCode(pnCell) ? [pnCell.trim()] : [];
   if (!primary.length) return null;
   const alts = dedupe([...primary.slice(1), ...many("altPartNumbers").flatMap(splitPartNumbers)]).filter((p) => normPn(p) !== normPn(primary[0]));
   const q = m.quantity === undefined ? { quantity: null, inStock: null } : parseQuantity(one("quantity"));

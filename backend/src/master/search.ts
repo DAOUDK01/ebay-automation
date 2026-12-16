@@ -5,7 +5,7 @@ import type { CompatRow } from "../lib/ebay/types";
 import { Store } from "../models/Store";
 import { parseVehicle, rowFits, textFits } from "./fitmentCheck";
 import { ListingPart, PartResearch, Vendor, VendorItem } from "./models";
-import { isPartNumberLike, normPn } from "./partNumbers";
+import { isLetterCode, isPartNumberLike, normPn } from "./partNumbers";
 import { makeRegex, MAKE_ALIASES, PART_SYNONYMS, partRegex } from "./synonyms";
 
 /** a vendor row counts as available: a quantity above 0, "in stock", or no stock info at a vendor whose sheet lists what it has */
@@ -119,7 +119,7 @@ export interface SearchResult {
   missingDetails: number;
 }
 
-const isRelevant = (q: string) => isPartNumberLike(q) && normPn(q).length >= 4;
+const isRelevant = (q: string) => (isPartNumberLike(q) || isLetterCode(q)) && normPn(q).length >= 4;
 
 export async function searchParts(userId: Types.ObjectId | string, q: string, vehicleText = ""): Promise<SearchResult> {
   const query = String(q ?? "").trim().slice(0, 120);
