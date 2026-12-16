@@ -59,6 +59,8 @@ const vendorSheetSchema = new Schema(
     vendorId: { type: Schema.Types.ObjectId, ref: "MiVendor", required: true, index: true },
     /** for a group vendor (e.g. "Dropshipping" with one sheet per supplier) this is the supplier's name */
     name: { type: String, required: true, trim: true },
+    /** a column that looks like stock / quantity but wasn't mapped (found at import; null = not checked yet) */
+    unmappedQuantity: { type: String, default: null },
     /** the supplier's own lead time / contact; empty = the vendor's */
     leadTimeDays: { type: Number, default: null },
     contact: { type: String, default: "" },

@@ -91,16 +91,26 @@ const publicVendor = (v: any, sheets?: any[]) => ({
   ...(sheets ? { sheets } : {}),
 });
 
-/** sheets without a quantity column: does a column they kept unmapped look like one ("Stock Qty")? */
-async function unmappedQuantityOf(sheet: any): Promise<string> {
+/**
+ * sheets without a quantity column: does a column they kept unmapped look like one ("Stock Qty")? Imports record
+ * it on the sheet; sheets imported before that are checked once from a sample row and the answer is saved.
+ * Only a few per request, so a vendor with hundreds of sheets still opens at once.
+ */
+async function unmappedQuantityOf(sheet: any, budget: { left: number }): Promise<string> {
   if (sheet.mapping?.quantity) return "";
+  if (typeof sheet.unmappedQuantity === "string") return sheet.unmappedQuantity;
+  if (budget.left-- <= 0) return "";
   const row: any = await VendorItem.findOne({ sheetId: sheet._id }).select("extra").lean();
-  return Object.keys(row?.extra ?? {}).find((k) => /qty|quantity|stock|available|on ?hand/i.test(k)) ?? "";
+  const found = Object.keys(row?.extra ?? {}).find((k) => /qty|quantity|stock|available|on ?hand/i.test(k)) ?? "";
+  await VendorSheet.updateOne({ _id: sheet._id }, { $set: { unmappedQuantity: found } });
+  return found;
 }
 
 const fullVendor = async (v: any) => {
   const sheets = await sheetsOf(v);
-  const pub = await Promise.all(sheets.map(async (s) => publicSheet(s, await unmappedQuantityOf(s))));
+  const budget = { left: 5 };
+  const pub = [];
+  for (const s of sheets) pub.push(publicSheet(s, await unmappedQuantityOf(s, budget)));
   return publicVendor(await Vendor.findById(v._id).lean(), pub);
 };
 
@@ -328,15 +338,59 @@ export function masterRouter() {
       const n = normPn(q);
       filter.$or = [{ title: { $regex: esc(q), $options: "i" } }, { fitment: { $regex: esc(q), $options: "i" } }, ...(n.length >= 3 ? [{ partNumbers: { $regex: `^${esc(n)}` } }] : [])];
     }
-    if (req.query.show === "in_stock") filter.$and = [{ $or: [{ quantity: { $gt: 0 } }, { quantity: null, inStock: true }] }];
-    const p = page(req);
-    const [items, total] = await Promise.all([VendorItem.find(filter).sort({ partNumber: 1 }).skip((p - 1) * 50).limit(50).lean(), VendorItem.countDocuments(filter)]);
+    const and: Record<string, any>[] = [];
+    // stock: "in stock" also counts rows without stock info at a vendor whose sheets list what it has
+    const noInfo = { quantity: null, inStock: null };
+    const show = String(req.query.show ?? "");
+    if (show === "in_stock") and.push({ $or: [{ quantity: { $gt: 0 } }, { quantity: null, inStock: true }, ...(v.noQuantityMeans !== "unknown" ? [noInfo] : [])] });
+    else if (show === "out_of_stock") and.push({ $or: [{ quantity: { $lte: 0 } }, { quantity: null, inStock: false }] });
+    else if (show === "unknown") and.push(noInfo);
+    const condition = String(req.query.condition ?? "").trim();
+    if (condition) and.push({ condition: condition === "-" ? "" : { $regex: `^${esc(condition)}$`, $options: "i" } });
+    if (req.query.cost === "yes") and.push({ cost: { $ne: null } });
+    else if (req.query.cost === "no") and.push({ cost: null });
+    const minCost = Number(req.query.minCost);
+    const maxCost = Number(req.query.maxCost);
+    if (req.query.minCost !== undefined && req.query.minCost !== "" && Number.isFinite(minCost)) and.push({ cost: { $gte: minCost } });
+    if (req.query.maxCost !== undefined && req.query.maxCost !== "" && Number.isFinite(maxCost)) and.push({ cost: { $lte: maxCost } });
+    if (and.length) filter.$and = and;
+
+    const SIZES = [10, 25, 50, 100, 250, 500];
+    const pageSize = SIZES.includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : 50;
+    const SORTS: Record<string, Record<string, 1 | -1>> = {
+      part: { partNumber: 1 },
+      cost_asc: { cost: 1, _id: 1 },
+      cost_desc: { cost: -1, _id: 1 },
+      qty_desc: { quantity: -1, _id: 1 },
+      updated: { updatedAt: -1, _id: -1 },
+      sheet: { _id: 1 },
+    };
+    const sort = SORTS[String(req.query.sort ?? "")] ?? SORTS.part;
+    // big vendors (hundreds of thousands of rows at 10 a page) need more than the usual page limit
+    const p = Math.max(1, Math.min(200_000, Number(req.query.page) || 1));
+    const [items, total] = await Promise.all([
+      VendorItem.find(filter).select("-userId -vendorId -importId -key -partNumbers").sort(sort).skip((p - 1) * pageSize).limit(pageSize).allowDiskUse(true).lean(),
+      VendorItem.countDocuments(filter),
+    ]);
     res.json({
       total,
       page: p,
-      pageSize: 50,
+      pageSize,
       items: items.map((i: any) => ({ ...i, id: String(i._id), sheetId: i.sheetId ? String(i.sheetId) : null, _id: undefined, userId: undefined, vendorId: undefined })),
     });
+  });
+
+  /** the vendor's condition values, for the filter (big vendors: a sample is enough) */
+  r.get("/vendors/:vendorId/facets", async (req, res) => {
+    const v = await vendorOf(req);
+    const rows = await VendorItem.aggregate([
+      { $match: { vendorId: v._id } },
+      { $limit: 200_000 },
+      { $group: { _id: { $toLower: { $trim: { input: { $ifNull: ["$condition", ""] } } } }, n: { $sum: 1 }, label: { $first: "$condition" } } },
+      { $sort: { n: -1 } },
+      { $limit: 30 },
+    ]).option({ maxTimeMS: 15_000, allowDiskUse: true });
+    res.json({ conditions: rows.map((r) => ({ value: r._id ? String(r.label).trim() : "-", label: r._id ? String(r.label).trim() : "(no condition)", count: r.n })) });
   });
 
   // ------------------------------------------------------------ sheet imports
