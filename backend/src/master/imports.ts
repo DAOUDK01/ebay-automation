@@ -166,6 +166,21 @@ const itemKey = (sku: string, pn: string, condition: string) =>
   sku ? `sku:${sku.trim().toLowerCase()}` : `pn:${normPn(pn)}|${condition.trim().toLowerCase()}`;
 
 /**
+ * Merge one batch into a sheet: one lookup for the whole batch, then new rows inserted and known rows updated
+ * by _id. (One upsert per row searched the parts collection row by row: ~20 rows/s on the live database.)
+ * A key repeated in the batch keeps its last row, as the upserts did.
+ */
+export async function mergeBatch(sheetId: Types.ObjectId, docs: Record<string, any>[]) {
+  const byKey = new Map(docs.map((d) => [d.key as string, d]));
+  const found = await VendorItem.find({ sheetId, key: { $in: [...byKey.keys()] } }).select("_id key").lean();
+  const idOf = new Map(found.map((f) => [f.key, f._id]));
+  const fresh = [...byKey.values()].filter((d) => !idOf.has(d.key));
+  const known = [...byKey.values()].filter((d) => idOf.has(d.key));
+  if (fresh.length) await VendorItem.insertMany(fresh, { ordered: false });
+  if (known.length) await VendorItem.bulkWrite(known.map((d) => ({ updateOne: { filter: { _id: idOf.get(d.key) }, update: { $set: d } } })));
+}
+
+/**
  * Write one sheet's items. "replace" = the file is this sheet's whole list (its rows not in the file are
  * removed; the vendor's other sheets are untouched); "merge" = update/add these rows and keep the rest.
  */
@@ -202,7 +217,7 @@ export async function applyImport(
       if (opts.mode === "replace") {
         await VendorItem.insertMany(docs, { ordered: false });
       } else {
-        await VendorItem.bulkWrite(docs.map((d) => ({ updateOne: { filter: { sheetId: sheet._id, key: d.key }, update: { $set: d }, upsert: true } })));
+        await mergeBatch(sheet._id, docs);
       }
       items += docs.length;
     }
@@ -217,9 +232,13 @@ export async function applyImport(
     removed = (await VendorItem.deleteMany({ sheetId: sheet._id, importId: { $ne: importId } })).deletedCount ?? 0;
   }
   const lastImport = { at: new Date(), fileName: opts.fileName, mode: opts.mode, rows: data.length, items, skipped, removed };
+  // a stock-looking column left unmapped means every row's stock is unknown: remembered for the vendor page
+  const used = new Set(Object.values(opts.mapping).flatMap((c) => (Array.isArray(c) ? c : [c])));
+  const unmappedQuantity =
+    opts.mapping.quantity === undefined ? (headers.find((h, i) => !used.has(i) && /qty|quantity|stock|available|on ?hand/i.test(h)) ?? "") : "";
   await VendorSheet.updateOne(
     { _id: sheet._id },
-    { $set: { mapping: toSaved(opts.mapping, headers), headerRow: opts.headerRow, sheetName: opts.sheet, lastImport } },
+    { $set: { mapping: toSaved(opts.mapping, headers), headerRow: opts.headerRow, sheetName: opts.sheet, lastImport, unmappedQuantity } },
   );
   await recount(vendor._id, sheet._id);
   return { rows: data.length, items, skipped, removed, skippedSamples };

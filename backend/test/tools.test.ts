@@ -176,11 +176,36 @@ test("suppliers inside a vendor: one sheet per supplier, named in every match wi
 
   const bulk = await call("/master/bulk", "POST", { text: "33100-TBA-A01" });
   assert.equal(bulk.json.rows[0].bestVendor, "Strict Vendor → Gulf Spares");
-  // a vendor with a single sheet shows no supplier name
+  // a vendor's only sheet still names its supplier; an unnamed default sheet doesn't
+  const blackline = await Vendor.findOne({ name: "Blackline" });
+  const [single] = await VendorSheet.create([{ userId, vendorId: blackline!._id, name: "Stock sheet" }]);
+  await VendorItem.updateMany({ vendorId: blackline!._id }, { $set: { sheetId: single._id } });
   const black = await call("/master/search?q=84196789");
   assert.equal(black.json.vendorItems.find((v: any) => v.title === "Lamp, tail RH").supplier, "");
+  await VendorSheet.updateOne({ _id: single._id }, { $set: { name: "FEBEST Availability" } });
+  const named = await call("/master/search?q=84196789");
+  assert.equal(named.json.vendorItems.find((v: any) => v.title === "Lamp, tail RH").supplier, "FEBEST Availability");
 
   // only that supplier's parts on the vendor page
   const only = await call(`/master/vendors/${strict!._id}/items?sheetId=${gulf._id}`);
   assert.deepEqual(only.json.items.map((i: any) => i.partNumber).sort(), ["33100-TBA-A01", "90919-02240"]);
+});
+
+test("vendor stock list: stock / condition / cost filters, sorting, page sizes, conditions", async () => {
+  const strict = await Vendor.findOne({ name: "Strict Vendor" });
+  const base = `/master/vendors/${strict!._id}/items`;
+  const all = await call(`${base}?pageSize=10`);
+  assert.equal(all.json.pageSize, 10);
+  assert.equal(all.json.total, 3);
+  assert.equal((await call(`${base}?pageSize=7`)).json.pageSize, 50, "only the offered sizes");
+  // Strict Vendor: rows without a quantity are "unknown" (the coil), the headlamp has 3, the aftermarket 1
+  assert.deepEqual((await call(`${base}?show=in_stock`)).json.items.map((i: any) => i.partNumber).sort(), ["33100-TBA-A01", "ABC12345"]);
+  assert.deepEqual((await call(`${base}?show=unknown`)).json.items.map((i: any) => i.partNumber), ["90919-02240"]);
+  assert.deepEqual((await call(`${base}?minCost=50&maxCost=100`)).json.items.map((i: any) => i.partNumber), ["ABC12345"]);
+  assert.deepEqual((await call(`${base}?sort=cost_desc`)).json.items.map((i: any) => i.cost), [210, 60, 18]);
+  const p2 = await call(`${base}?pageSize=10&page=2`);
+  assert.equal(p2.json.items.length, 0);
+  const facets = await call(`/master/vendors/${strict!._id}/facets`);
+  assert.equal(facets.status, 200);
+  assert.ok(Array.isArray(facets.json.conditions));
 });

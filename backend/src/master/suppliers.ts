@@ -1,33 +1,33 @@
 /**
  * Suppliers inside a vendor: a vendor like "New Vendors, Dropshipping" holds one sheet per supplier. Matches name
- * the supplier (the sheet) and use its own lead time when it has one. Vendors with a single sheet show no
- * supplier name (their sheet is just "the stock list").
+ * the supplier (the sheet) and use its own lead time when it has one. A sheet without a real name (the default
+ * "Stock sheet", or the vendor's own name) shows no supplier.
  */
 import { Types } from "mongoose";
-import { VendorSheet } from "./models";
+import { Vendor, VendorSheet } from "./models";
 
 export interface SupplierInfo {
-  /** "" when the vendor has only one sheet */
+  /** "" when the sheet has no name of its own */
   supplier: string;
   leadTimeDays: number | null;
   contact: string;
 }
 
+const UNNAMED = /^stock\s*sheet$/i;
+
 /** sheetId -> supplier info, for the sheets of the rows found */
 export async function suppliersFor(rows: { sheetId?: Types.ObjectId | string | null; vendorId: Types.ObjectId | string }[]) {
   const sheetIds = [...new Set(rows.map((r) => (r.sheetId ? String(r.sheetId) : "")).filter(Boolean))];
-  const vendorIds = [...new Set(rows.map((r) => String(r.vendorId)))];
   if (!sheetIds.length) return new Map<string, SupplierInfo>();
-  const [sheets, counts] = await Promise.all([
-    VendorSheet.find({ _id: { $in: sheetIds } }).select("name vendorId leadTimeDays contact").lean(),
-    VendorSheet.aggregate([{ $match: { vendorId: { $in: vendorIds.map((v) => new Types.ObjectId(v)) } } }, { $group: { _id: "$vendorId", n: { $sum: 1 } } }]),
-  ]);
-  const many = new Set(counts.filter((c) => c.n > 1).map((c) => String(c._id)));
+  const sheets = await VendorSheet.find({ _id: { $in: sheetIds } }).select("name vendorId leadTimeDays contact").lean();
+  const vendorIds = [...new Set((sheets as any[]).map((s) => String(s.vendorId)))].map((v) => new Types.ObjectId(v));
+  const vendorName = new Map((await Vendor.find({ _id: { $in: vendorIds } }).select("name").lean()).map((v) => [String(v._id), String(v.name).trim().toLowerCase()]));
   return new Map<string, SupplierInfo>(
-    (sheets as any[]).map((s) => [
-      String(s._id),
-      { supplier: many.has(String(s.vendorId)) ? s.name : "", leadTimeDays: s.leadTimeDays ?? null, contact: s.contact ?? "" },
-    ]),
+    (sheets as any[]).map((s) => {
+      const name = String(s.name ?? "").trim();
+      const named = !!name && !UNNAMED.test(name) && name.toLowerCase() !== vendorName.get(String(s.vendorId));
+      return [String(s._id), { supplier: named ? name : "", leadTimeDays: s.leadTimeDays ?? null, contact: s.contact ?? "" }];
+    }),
   );
 }
 
