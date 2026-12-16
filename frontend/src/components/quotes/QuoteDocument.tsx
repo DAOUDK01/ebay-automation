@@ -318,11 +318,9 @@ export function QuoteDocument({ quote: q, settings: s, kind }: { quote: Quote; s
               </tbody>
             </table>
           </div>
-        ) : (
-          <div />
-        )}
+        ) : null}
         {(invoice ? s.invoiceTerms : s.terms) && (
-          <div>
+          <div className={hasBank ? "" : "col-span-2"}>
             <Label ar="الشروط والأحكام">Terms & conditions</Label>
             <div className="whitespace-pre-line text-[9.5px]" style={{ color: MUTED }}>
               {!invoice && q.validityDays > 0 && `This quotation is valid for ${q.validityDays} working days.\n`}

@@ -148,6 +148,7 @@ table.list tr.click:hover td { background: #fbfaf7; }
 .d-rule { margin-top: 20px; height: 1px; background: var(--bronze); }
 .d-two { margin-top: 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .d-gap6 { margin-top: 24px; gap: 24px; }
+.d-full { grid-column: 1 / -1; }
 .d-box { background: var(--sand); border-radius: 2px; padding: 14px; }
 .d-label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 9px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
 .d-ar { font-size: 10px; text-transform: none; letter-spacing: normal; }
