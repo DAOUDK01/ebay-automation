@@ -57,7 +57,11 @@ const vendorSheetSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, required: true },
     vendorId: { type: Schema.Types.ObjectId, ref: "MiVendor", required: true, index: true },
+    /** for a group vendor (e.g. "Dropshipping" with one sheet per supplier) this is the supplier's name */
     name: { type: String, required: true, trim: true },
+    /** the supplier's own lead time / contact; empty = the vendor's */
+    leadTimeDays: { type: Number, default: null },
+    contact: { type: String, default: "" },
     /** column mapping by header name + where the header is, reused for the next file / feed refresh */
     mapping: { type: Schema.Types.Mixed, default: null },
     headerRow: { type: Number, default: 0 },

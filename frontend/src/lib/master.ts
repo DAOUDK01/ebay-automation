@@ -31,6 +31,9 @@ export interface VendorHit {
   via: string;
   vendorId: string;
   vendorName: string;
+  /** the supplier (sheet) inside a group vendor; "" when the vendor has a single sheet */
+  supplier: string;
+  sheetId: string;
   leadTimeDays: number | null;
   id: string;
   partNumber: string;
@@ -139,6 +142,9 @@ export interface VendorSheet {
   name: string;
   feed: { url: string; refreshHours: number; nextAt: string | null; lastError: string };
   hasMapping: boolean;
+  /** the supplier's own lead time / contact (for a vendor with one sheet per supplier) */
+  leadTimeDays: number | null;
+  contact: string;
   /** a column that looks like stock / quantity but isn't mapped */
   unmappedQuantity?: string;
   lastImport: LastImport;

@@ -9,6 +9,7 @@ import { addMasterUsage } from "../master/models";
 import { yearSpans } from "../master/fitmentCheck";
 import { claudeConfig, researchDeps } from "../master/research";
 import { searchParts, vendorRowInStock } from "../master/search";
+import { suppliersFor, supplierLabel } from "../master/suppliers";
 import { canonicalMake, makeRegex, modelWord, partRegex } from "../master/synonyms";
 import { Store } from "../models/Store";
 import type { Availability } from "./models";
@@ -79,7 +80,7 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
     for (const v of r.vendorItems.filter((x) => x.match === "exact" || x.match === "related")) {
       add({
         id: `V:${v.id}`, source: "vendor", title: v.title || v.partNumber, quantity: v.quantity, inStock: v.inStock === true,
-        price: v.price, currency: "USD", condition: v.condition, url: "", where: v.vendorName, cost: v.cost, leadTimeDays: v.leadTimeDays,
+        price: v.price, currency: "USD", condition: v.condition, url: "", where: supplierLabel(v.vendorName, v.supplier), cost: v.cost, leadTimeDays: v.leadTimeDays,
         partNumbers: [v.partNumber, ...v.altPartNumbers], fitment: v.fitment.slice(0, 160), yearOk: null,
       });
     }
@@ -136,8 +137,10 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
       .limit(15)
       .lean();
     const vendors = new Map((await Vendor.find({ userId }).select("_id name leadTimeDays noQuantityMeans").lean()).map((v) => [String(v._id), v]));
+    const sups = await suppliersFor(items as any[]);
     for (const v of items as any[]) {
       const vendor = vendors.get(String(v.vendorId));
+      const sup = v.sheetId ? sups.get(String(v.sheetId)) : undefined;
       let yearOk: boolean | null = null;
       if (year) {
         const spans = yearSpans(`${v.title} ${v.fitment}`);
@@ -145,7 +148,8 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
       }
       add({
         id: `V:${v._id}`, source: "vendor", title: v.title || v.partNumber, quantity: v.quantity, inStock: vendorRowInStock(v, vendor?.noQuantityMeans),
-        price: v.price, currency: "USD", condition: v.condition, url: "", where: vendor?.name ?? "", cost: v.cost, leadTimeDays: vendor?.leadTimeDays ?? null,
+        price: v.price, currency: "USD", condition: v.condition, url: "", where: supplierLabel(vendor?.name ?? "", sup?.supplier ?? ""),
+        cost: v.cost, leadTimeDays: sup?.leadTimeDays ?? vendor?.leadTimeDays ?? null,
         partNumbers: [v.partNumber, ...(v.altPartNumbers ?? [])], fitment: String(v.fitment ?? "").slice(0, 160), yearOk,
       });
     }

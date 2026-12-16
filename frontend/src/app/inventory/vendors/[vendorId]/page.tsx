@@ -266,7 +266,7 @@ function SheetsCard({
   }
 
   return (
-    <Card title={`Stock sheets (${sheets.length})`}>
+    <Card title={`Stock sheets / suppliers (${sheets.length})`}>
       {sheets.length > 0 ? (
         <div className="-mx-5 mb-6 divide-y divide-slate-100 border-y border-slate-100">
           {sheets.map((s) => (
@@ -274,7 +274,10 @@ function SheetsCard({
           ))}
         </div>
       ) : (
-        <p className="mb-4 text-sm text-slate-500">No sheets yet. Add this vendor&apos;s stock lists below: one file or link per sheet, as many as they send.</p>
+        <p className="mb-4 text-sm text-slate-500">
+          No sheets yet. Add this vendor&apos;s stock lists below: one file or link per sheet. For a group of suppliers (e.g. dropshipping), add one sheet per
+          supplier and name it after them: matches then show which supplier has the part.
+        </p>
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -333,6 +336,9 @@ function SheetRow({
   const [busy, setBusy] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(sheet.name);
+  const [lead, setLead] = useState(sheet.leadTimeDays?.toString() ?? "");
+  const [contact, setContact] = useState(sheet.contact ?? "");
+  const supplierDirty = lead !== (sheet.leadTimeDays?.toString() ?? "") || contact !== (sheet.contact ?? "");
   const li = sheet.lastImport;
 
   async function patch(body: object, ok: string) {
@@ -399,6 +405,25 @@ function SheetRow({
             {n(sheet.itemCount, "part")}
           </button>
           {li?.at ? ` · imported ${timeAgo(li.at)} from ${li.fileName}${li.skipped ? ` (${li.skipped.toLocaleString()} rows without a part number skipped)` : ""}` : " · not imported yet"}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-slate-500">Supplier lead time</span>
+          <input
+            className="input w-20 py-1 text-xs"
+            type="number"
+            min={0}
+            max={365}
+            placeholder="vendor's"
+            value={lead}
+            onChange={(e) => setLead(e.target.value)}
+          />
+          <span className="text-slate-500">days · contact</span>
+          <input className="input w-56 py-1 text-xs" placeholder="phone, email, rep" maxLength={300} value={contact} onChange={(e) => setContact(e.target.value)} />
+          {supplierDirty && (
+            <Button size="sm" onClick={() => patch({ leadTimeDays: lead.trim() ? Number(lead) : null, contact }, "Supplier details saved")}>
+              Save
+            </Button>
+          )}
         </div>
         {sheet.feed.url && (
           <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -492,7 +517,7 @@ function ItemsCard({
   );
   const sheetName = (id: string | null | undefined) => sheets.find((s) => s.id === id)?.name ?? "";
   return (
-    <Card title={`Parts (${total.toLocaleString()})`}>
+    <Card title={known ? `Parts of ${sheetName(known)}${data ? ` (${data.total.toLocaleString()})` : ""}` : `Parts (${total.toLocaleString()})`}>
       <form
         className="mb-4 flex flex-wrap gap-2"
         onSubmit={(e) => {
@@ -504,7 +529,7 @@ function ItemsCard({
         <input className="input max-w-sm" placeholder="Part number, description or fitment" value={q} onChange={(e) => setQ(e.target.value)} />
         {sheets.length > 1 && (
           <select className="input w-auto" value={known} onChange={(e) => (onSheet(e.target.value), setPage(1))}>
-            <option value="">All sheets</option>
+            <option value="">All sheets / suppliers</option>
             {sheets.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -537,7 +562,7 @@ function ItemsCard({
                   <th className="px-3 py-2 text-right">Cost</th>
                   <th className="px-3 py-2 text-right">Price</th>
                   <th className="px-3 py-2">Fitment</th>
-                  {sheets.length > 1 && <th className="px-3 py-2">Sheet</th>}
+                  {sheets.length > 1 && <th className="px-3 py-2">Supplier / sheet</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
