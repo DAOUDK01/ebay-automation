@@ -38,7 +38,8 @@ export const vendorRowInStock = (d: { quantity?: number | null; inStock?: boolea
  * part ("lamp, tail", "taillamp"); makes match their aliases ("chevy"); years are left to the vehicle check.
  */
 export function keywordConditions(query: string): RegExp[] {
-  let rest = ` ${String(query ?? "").toLowerCase()} `.replace(POSITION_WORDS, " ");
+  // part names first, on the words as typed: some hold a position word ("rear light", "فانوس خلفي" = tail lamp)
+  let rest = ` ${String(query ?? "").toLowerCase()} `;
   const out: RegExp[] = [];
   const forms = Object.entries(PART_SYNONYMS)
     .flatMap(([canon, list]) => [canon, ...list])
@@ -51,6 +52,8 @@ export function keywordConditions(query: string): RegExp[] {
       rest = rest.replace(rx, "$1 ");
     }
   }
+  // then the words that only say where the part goes: matched as a position, not as title words
+  rest = rest.replace(POSITION_WORDS, " ");
   for (const w of rest.split(/[\s,]+/).filter((x) => x.length >= 2).slice(0, 6)) {
     if (/^(19|20)\d\d$/.test(w)) continue; // years: the vehicle check / fitment decides
     out.push(MAKE_ALIASES[w] ? makeRegex(w)! : new RegExp(`(?:^|[^a-z0-9])${esc(w)}`, "i"));
@@ -322,8 +325,10 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
       vendorSku: d.vendorSku,
       updatedAt: d.updatedAt,
       ...(() => {
-        if (!vehicle || !d.fitment) return { fits: null };
-        const f = textFitsHow(d.fitment, vehicle);
+        // the car is often only in the title ("2012-2019 Nissan Versa Left Tail Light", fitment "2019 Nissan")
+        const text = [d.fitment, d.title].filter(Boolean).join("\n");
+        if (!vehicle || !text) return { fits: null };
+        const f = textFitsHow(text, vehicle);
         return { fits: !!f, fitNote: f?.how === "likely" ? f.note : "" };
       })(),
       ...posFields(`${d.title ?? ""} ${d.fitment ?? ""}`, want),
@@ -363,7 +368,8 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
     const researchRows: CompatRow[] = ((research?.vehicles as any[]) ?? []).map((v) => v.row ?? v);
     const researchFit = researchRows.some((r) => rowFitsHow(r, vehicle)) ||
       ((research?.result?.fitment as any[]) ?? []).some((f) => textFitsHow(`${f.years} ${f.make} ${f.model}`, vehicle));
-    const vendorFit = vendorText.map((t) => textFitsHow(t.text, vehicle)).filter(Boolean) as RowFit[];
+    // vendor rows of the part itself (fitment column or title) that name this car
+    const vendorFit = liveV.filter((h) => h.fits).map((h) => ({ how: h.fitNote ? "likely" : "yes", note: h.fitNote ?? "" }) as RowFit);
     let fits: Fits = "unknown";
     let reason = "No fitment information for this part yet.";
     let matches = exact.map((x) => x.r);
@@ -376,14 +382,14 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
       matches = other.map((x) => x.r);
     } else if (vendorFit.some((f) => f.how === "yes")) {
       fits = "likely";
-      reason = "A vendor sheet's fitment text mentions this vehicle - check the details.";
+      reason = "A vendor row for this part names this vehicle (fitment or title) - check the details.";
     } else if (vendorFit.length) {
       fits = "likely";
       reason = `A vendor sheet lists it under another name of this car: ${vendorFit[0].note}.`;
     } else if (researchFit) {
       fits = "likely";
       reason = "Found in the research (other eBay listings / Claude) - not in our own listing's table.";
-    } else if (rows.length || vendorText.length) {
+    } else if (rows.length || liveV.some((h) => h.fits === false)) {
       fits = "no";
       reason = `Not in the fitment we have (${rows.length} vehicle rows${vendorText.length ? " + vendor notes" : ""}).`;
     }
