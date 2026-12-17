@@ -362,3 +362,29 @@ test("search: listings not read yet are read from eBay during the search (a few)
     await ListingPart.deleteMany({ storeId: store!._id, itemId: "91" });
   }
 });
+
+test("keywords: a part name holding a position word stays the part ('فانوس خلفي' is a tail lamp, 'rear light' too)", () => {
+  for (const q of ["فانوس خلفي يمين", "rear light right", "tail light left"]) {
+    const conds = keywordConditions(q);
+    assert.ok(conds.some((rx) => rx.test("Lamp, tail RH")), q);
+    assert.ok(!conds.every((rx) => rx.test("Lamp, head LH")), `${q}: not a headlight`);
+    assert.ok(!conds.some((rx) => /left|right|يمين/.test(rx.source) && !/tail|خلفي/.test(rx.source)), `${q}: side words aren't title words`);
+  }
+});
+
+test("vehicle check: a vendor row whose title names the car counts, also under the car's other name", async () => {
+  const v = await Vendor.findOne({ userId, name: "Blackline" });
+  const row = await VendorItem.create({ userId, vendorId: v!._id, key: "versa-tail", partNumber: "89105742", partNumbers: ["89105742"], title: "2012-2019 Nissan Versa Left Tail Light", fitment: "2019 Nissan", quantity: 1 });
+  try {
+    const r = await call(`/master/search?q=89105742&vehicle=${encodeURIComponent("2016 Nissan Sunny")}`);
+    const hit = r.json.vendorItems.find((x: any) => x.partNumber === "89105742");
+    assert.equal(hit.fits, true);
+    assert.match(hit.fitNote, /Versa/);
+    assert.equal(r.json.vehicle.fits, "likely");
+    assert.match(r.json.vehicle.reason, /Versa/);
+    const civic = await call(`/master/search?q=89105742&vehicle=${encodeURIComponent("2016 Honda Civic")}`);
+    assert.equal(civic.json.vehicle.fits, "no");
+  } finally {
+    await VendorItem.deleteOne({ _id: row._id });
+  }
+});
