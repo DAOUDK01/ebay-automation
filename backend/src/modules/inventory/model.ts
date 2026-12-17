@@ -45,6 +45,9 @@ const settingsSchema = new Schema(
     storeId: { type: Schema.Types.ObjectId, ref: "Store", required: true, unique: true },
     /** active listings with this many or fewer available count as low stock (badge + "Low stock" tab) */
     lowStockThreshold: { type: Number, default: DEFAULT_LOW_STOCK, min: 0 },
+    /** a full read had this many active listings, far fewer than we had: not believed once; the next read
+     *  with about the same number confirms it (the seller really ended them) */
+    collapseCount: { type: Number, default: null },
   },
   { timestamps: true },
 );

@@ -13,6 +13,8 @@ const listingSchema = new Schema(
     imageUrl: String,
     active: { type: Boolean, default: true },
     lastSyncedAt: Date,
+    /** missing from one active-list read that looked like an eBay glitch; a second miss ends it */
+    missedAt: { type: Date, default: null },
     lastProcessedAt: { type: Date, default: null },
     /** last time optimizing this listing failed (retried after ERROR_RETRY_HOURS) */
     lastErrorAt: { type: Date, default: null },

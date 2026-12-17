@@ -21,18 +21,40 @@ import { Ad, Campaign, ItemPromotion } from "./models";
 /** The part of SellClient this module uses (tests pass a fake). */
 export type MarketingApi = Pick<SellClient, "get" | "post" | "paged">;
 
+/**
+ * Make the local copy of one campaign's ads match eBay's: one read of what we have, then only new ads inserted,
+ * changed ones updated and removed ones deleted, by _id. (Writing every ad back on every sync - tens of
+ * thousands of upserts - took the account sync's whole time on the live database, so Inventory never ran.)
+ */
+export async function saveAds(storeId: Types.ObjectId, campaignId: string, ads: ReturnType<typeof mapAd>[]) {
+  const have = await Ad.find({ storeId, campaignId }).select("_id adId listingId bidPercentage status").lean();
+  const byAd = new Map(have.map((h: any) => [h.adId, h]));
+  const fresh: any[] = [];
+  const changed: any[] = [];
+  const keep = new Set<string>();
+  for (const a of new Map(ads.map((x) => [x.adId, x])).values()) {
+    const h: any = byAd.get(a.adId);
+    if (!h) fresh.push({ ...a, storeId });
+    else {
+      keep.add(String(h._id));
+      if ((h.listingId ?? undefined) !== a.listingId || (h.bidPercentage ?? null) !== (a.bidPercentage ?? null) || h.status !== a.status) {
+        changed.push({ updateOne: { filter: { _id: h._id }, update: { $set: a } } });
+      }
+    }
+  }
+  const removed = have.filter((h: any) => !keep.has(String(h._id))).map((h: any) => h._id);
+  for (let i = 0; i < removed.length; i += 1000) await Ad.deleteMany({ _id: { $in: removed.slice(i, i + 1000) } });
+  for (let i = 0; i < fresh.length; i += 1000) await Ad.insertMany(fresh.slice(i, i + 1000), { ordered: false });
+  for (let i = 0; i < changed.length; i += 1000) await Ad.bulkWrite(changed.slice(i, i + 1000));
+}
+
 /** Re-read one campaign and its ads from eBay into the local copy. */
 export async function refreshCampaign(sell: MarketingApi, storeId: Types.ObjectId, raw: any) {
   const c = mapCampaign(raw);
   const ads: ReturnType<typeof mapAd>[] = [];
   if (c.status !== "ENDED" && c.status !== "DELETED") {
     for await (const a of sell.paged(`${MARKETING}/ad_campaign/${c.campaignId}/ad`, "ads", {}, 500)) ads.push(mapAd(c.campaignId, a));
-    await Ad.deleteMany({ storeId, campaignId: c.campaignId, adId: { $nin: ads.map((a) => a.adId) } });
-    if (ads.length) {
-      await Ad.bulkWrite(
-        ads.map((a) => ({ updateOne: { filter: { storeId, campaignId: c.campaignId, adId: a.adId }, update: { $set: a }, upsert: true } })),
-      );
-    }
+    await saveAds(storeId, c.campaignId, ads);
   }
   const adCount = c.status === "ENDED" || c.status === "DELETED" ? await Ad.countDocuments({ storeId, campaignId: c.campaignId }) : ads.length;
   await Campaign.updateOne({ storeId, campaignId: c.campaignId }, { $set: { ...c, adCount } }, { upsert: true });

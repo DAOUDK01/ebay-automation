@@ -106,18 +106,27 @@ export async function sellingList(t: Trading, list: ListName, maxPages = MAX_PAG
   let total = 0;
   let totalPages = 0;
   let calls = 0;
-  for (let page = 1; page <= maxPages; page++) {
-    const root = await t.call(
+  const ask = (page: number) =>
+    t.call(
       "GetMyeBaySelling",
       `<${list}><Include>true</Include>${list === "ActiveList" ? "" : "<DurationInDays>60</DurationInDays>"}` +
         `<Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></${list}>` +
         `<DetailLevel>ReturnAll</DetailLevel>`,
     );
+  for (let page = 1; page <= maxPages; page++) {
+    let root = await ask(page);
     calls++;
-    const block = root[list];
-    // eBay leaves out an empty list; a block missing from a later page means the read broke off
+    let block = root[list];
+    if (!block && page === 1) {
+      // eBay leaves out an empty list - but on 2026-12-16 it also left out a seller's 25,000 active listings once,
+      // and believing it marked them all ended. Ask again before believing a missing first page.
+      root = await ask(page);
+      calls++;
+      block = root[list];
+    }
     if (!block) {
-      complete = page === 1;
+      // a missing later page, or a first page that came with errors/warnings, means the read broke off
+      complete = page === 1 && !arr(root.Errors).length;
       break;
     }
     const items = list === "SoldList" ? soldListItems(block) : arr(block.ItemArray?.Item);

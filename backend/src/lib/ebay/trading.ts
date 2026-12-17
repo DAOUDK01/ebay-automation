@@ -207,6 +207,10 @@ export function buildReviseXml(itemId: string, changes: ListingChanges): string 
   return `<Item>${parts.join("")}</Item>${deleteFields.map((f) => `<DeleteField>${f}</DeleteField>`).join("")}`;
 }
 
+/** eBay errors that mean "try again later" (10007 = System error. Unable to process your request): read calls
+ *  (Get...) are retried; a write is not, since eBay may have done it before failing. */
+export const TRANSIENT_CODES = ["10007"];
+
 /** The caller gave up (Pause, cancel) while the call waited to retry: it was not sent again. */
 export class CallStopped extends Error {}
 
@@ -275,6 +279,13 @@ export class TradingClient {
         await retryWait(30 * 60_000, giveUp);
         continue;
       }
+      if (name.startsWith("Get") && msgs.length && msgs.every((m) => TRANSIENT_CODES.some((c) => m.startsWith(`[${c}]`))) && attempt < retries) {
+        // eBay's own "System error ... try again later": a later try usually works (it failed whole listing syncs)
+        lastError = msgs.join("; ");
+        logger.warn(`${name} ${lastError}, retry ${attempt}`);
+        await retryWait(10_000 * attempt, giveUp);
+        continue;
+      }
       throw new EbayApiError(`${name} failed: ${msgs.join("; ") || `HTTP ${res.status}`}`);
     }
     throw new EbayApiError(`${name} failed after ${retries} attempts${lastError ? `: ${lastError}` : ""}`);
@@ -285,14 +296,15 @@ export class TradingClient {
     return txt(root.User?.UserID);
   }
 
-  async activeListingsPage(page: number, perPage = 200): Promise<{ items: ActiveListingSummary[]; pages: number }> {
+  async activeListingsPage(page: number, perPage = 200): Promise<{ items: ActiveListingSummary[]; pages: number; missing?: boolean; warned?: boolean }> {
     const root = await this.call(
       "GetMyeBaySelling",
       `<ActiveList><Include>true</Include><Pagination><EntriesPerPage>${perPage}</EntriesPerPage>` +
         `<PageNumber>${page}</PageNumber></Pagination></ActiveList><DetailLevel>ReturnAll</DetailLevel>`,
     );
     const active = root.ActiveList;
-    if (!active) return { items: [], pages: 0 };
+    // no block: an empty list - or, with errors/warnings, a reply that broke off (see allActiveListings)
+    if (!active) return { items: [], pages: 0, missing: true, warned: (root.Errors ?? []).length > 0 };
     const items = (active.ItemArray?.Item ?? []).map((it: any) => ({
       itemId: txt(it.ItemID),
       title: txt(it.Title),
@@ -306,12 +318,20 @@ export class TradingClient {
     return { items, pages: num(active.PaginationResult?.TotalNumberOfPages) };
   }
 
+  /** Every active listing. Throws when the read breaks off, so a partial list never counts as the whole one. */
   async allActiveListings(): Promise<ActiveListingSummary[]> {
     const out: ActiveListingSummary[] = [];
     for (let page = 1; ; page++) {
-      const { items, pages } = await this.activeListingsPage(page);
-      out.push(...items);
-      if (page >= pages || !items.length) return out;
+      let p = await this.activeListingsPage(page);
+      // a missing first page is usually an empty list, but eBay has also left out 25,000 listings once: ask again
+      if (p.missing && page === 1) p = await this.activeListingsPage(page);
+      if (p.missing) {
+        if (page === 1 && !p.warned) return out; // really no active listings
+        throw new EbayApiError(`GetMyeBaySelling: the active list broke off at page ${page} (${out.length} listings read)`);
+      }
+      out.push(...p.items);
+      if (page >= p.pages) return out;
+      if (!p.items.length) throw new EbayApiError(`GetMyeBaySelling: page ${page} of ${p.pages} came back empty (${out.length} listings read)`);
     }
   }
 

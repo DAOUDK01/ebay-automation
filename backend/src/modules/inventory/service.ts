@@ -3,12 +3,15 @@ import type { Types } from "mongoose";
 import type { StoreDocument } from "../../models/Store";
 import type { Counts, SyncContext, SyncResult } from "../types";
 import { mergeLists, sellingList } from "./ebay";
-import { InventoryItem, inventorySettings } from "./model";
+import { InventoryItem, InventorySettings, inventorySettings } from "./model";
 
 /** Background full reads at most this often (account sync itself can run every 5 minutes). */
 export const INVENTORY_EVERY_MIN = 240;
-/** A full read normally takes ~2 minutes; this long means something is wrong. */
-export const INVENTORY_TIME_LIMIT_MIN = 10;
+/** A complete active list this much smaller than what we have as active is not believed (see syncInventory). */
+export const COLLAPSE_MIN = 100;
+export const COLLAPSE_SHARE = 0.5;
+/** A full read takes ~2 minutes for 8,000 listings; ~25,000 (125 pages, then saving them) needs well over 10. */
+export const INVENTORY_TIME_LIMIT_MIN = 20;
 
 export const TABS = ["out", "low", "active", "ended"] as const;
 export type Tab = (typeof TABS)[number];
@@ -38,7 +41,17 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
   const unsold = await sellingList(t, "UnsoldList");
   const sold = await sellingList(t, "SoldList");
   // only a whole, consistent active list may tell us a listing is no longer live
-  const activeKnown = active.complete && active.missing === 0;
+  let activeKnown = active.complete && active.missing === 0;
+  // ...and not one that suddenly has far fewer listings than we know are live (eBay once answered "no active
+  // listings" for a seller with 25,000): end them only after a later read says the same
+  const wereActive = await InventoryItem.countDocuments({ storeId: store._id, status: "active" });
+  const shrank = activeKnown && wereActive >= COLLAPSE_MIN && active.rows.length < wereActive * COLLAPSE_SHARE;
+  const { collapseCount } = await inventorySettings(store._id);
+  // the read before this one came back just as small: the seller really ended them
+  const confirmed = shrank && collapseCount != null && Math.abs(active.rows.length - collapseCount) <= Math.max(10, collapseCount * 0.05);
+  const collapse = shrank && !confirmed;
+  await InventorySettings.updateOne({ storeId: store._id }, { $set: { collapseCount: collapse ? active.rows.length : null } });
+  if (collapse) activeKnown = false;
   let rows = mergeLists(active.rows, unsold.rows, sold.rows);
   if (!activeKnown) {
     // an item on a page we didn't get may still be live: the unsold/sold lists must not mark it ended
@@ -61,6 +74,12 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
       )
     : null;
   const read = active.rows.length;
+  if (collapse) {
+    throw new Error(
+      `Inventory: eBay's active list has ${read} listings but ${wereActive} were active - looks like an eBay glitch, ` +
+        `so nothing was marked ended; the next refresh checks again`,
+    );
+  }
   if (!active.complete) {
     // saved what came back; fail the run so it is retried soon and the reason shows on the sync status
     throw new Error(

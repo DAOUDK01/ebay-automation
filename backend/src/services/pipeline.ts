@@ -82,7 +82,7 @@ export async function syncListings(store: StoreDocument, deps: PipelineDeps): Pr
             $set: {
               title: it.title, sku: it.sku, price: it.price, quantitySold: it.quantitySold,
               watchCount: it.watchCount, listingType: it.listingType, imageUrl: it.imageUrl,
-              active: true, lastSyncedAt: now,
+              active: true, lastSyncedAt: now, missedAt: null,
             },
           },
           upsert: true,
@@ -90,7 +90,20 @@ export async function syncListings(store: StoreDocument, deps: PipelineDeps): Pr
       })),
     );
   }
-  await Listing.updateMany({ storeId: store._id, lastSyncedAt: { $lt: now } }, { $set: { active: false } });
+  // more listings vanishing than coming back looks like an eBay glitch (it once answered "no active listings" for a
+  // seller with 25,000): those missed for the first time stay active; missed twice in a row, they really ended
+  const gone = { storeId: store._id, active: true, lastSyncedAt: { $lt: now } };
+  const vanished = await Listing.countDocuments(gone);
+  if (vanished >= 100 && vanished > items.length) {
+    await Listing.updateMany({ ...gone, missedAt: { $ne: null } }, { $set: { active: false, missedAt: null } });
+    const kept = (await Listing.updateMany({ ...gone, missedAt: null }, { $set: { missedAt: now } })).modifiedCount;
+    if (kept) {
+      logger.warn(`[${store.name}] eBay listed ${items.length} active listings but ${kept} more were active - kept those active until the next sync`);
+      await Store.updateOne({ _id: store._id }, { $set: { "runner.lastError": `eBay listed only ${items.length} active listings, ${kept} fewer than before - kept those active; the next sync checks again` } });
+    }
+  } else {
+    await Listing.updateMany({ storeId: store._id, lastSyncedAt: { $lt: now } }, { $set: { active: false, missedAt: null } });
+  }
   await Store.updateOne({ _id: store._id }, { $set: { lastSyncAt: now } });
   logger.info(`[${store.name}] synced ${items.length} active listings`);
   return items.length;
