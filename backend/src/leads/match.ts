@@ -7,16 +7,16 @@ import type { Types } from "mongoose";
 import { ListingPart, VendorItem, Vendor } from "../master/models";
 import { addMasterUsage } from "../master/models";
 import { yearSpans } from "../master/fitmentCheck";
+import { positionConflict, positionLabel, positionsOf } from "../master/position";
+import { carNames, rowName, type CarName } from "../master/vehicles";
 import { claudeConfig, researchDeps } from "../master/research";
 import { searchParts, vendorRowInStock } from "../master/search";
 import { suppliersFor, supplierLabel } from "../master/suppliers";
-import { canonicalMake, makeRegex, modelWord, partRegex } from "../master/synonyms";
+import { modelWord, partRegex } from "../master/synonyms";
 import { Store } from "../models/Store";
 import type { Availability } from "./models";
 import { budgetLeft } from "./extract";
 
-const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const wordRx = (w: string) => new RegExp(`(?:^|[^a-z0-9])${esc(w.trim()).replace(/\\? /g, "[\\s-]?")}`, "i");
 export { modelWord };
 
 export interface Candidate {
@@ -38,6 +38,10 @@ export interface Candidate {
   /** how the fitment looks for the customer's car */
   fitment: string;
   yearOk: boolean | null;
+  /** where the part goes ("front left") */
+  position: string;
+  /** the customer asked for another side / position: not the part */
+  positionConflict: string;
 }
 
 export interface Request {
@@ -49,11 +53,16 @@ export interface Request {
   searchTerms: string[];
 }
 
-const fitText = (compat: any[], makeRx: RegExp | null, model: string) => {
-  const rows = (compat ?? []).filter((r) => (!makeRx || makeRx.test(r.Make ?? "")) && (!model || wordRx(model).test(r.Model ?? "")));
-  if (!rows.length) return "";
-  const years = [...new Set(rows.map((r) => Number(r.Year)).filter(Boolean))].sort();
-  return `${rows[0].Make} ${rows[0].Model} ${years.length ? `${years[0]}${years.length > 1 ? `-${years[years.length - 1]}` : ""}` : ""}`.trim();
+/** the rows of a listing's eBay table for the car (own name first, then its other names) and how they read */
+const carRows = (compat: any[], names: CarName[]) => {
+  const all = (compat ?? []).map((r) => ({ r, n: rowName(names, r) })).filter((x) => x.n) as { r: any; n: CarName }[];
+  const own = all.filter((x) => !x.n.ref);
+  const rows = own.length ? own : all;
+  if (!rows.length) return { rows: [] as any[], text: "", note: "" };
+  const years = [...new Set(rows.map((x) => Number(x.r.Year)).filter(Boolean))].sort();
+  const first = rows[0];
+  const text = `${first.r.Make} ${first.r.Model} ${years.length ? `${years[0]}${years.length > 1 ? `-${years[years.length - 1]}` : ""}` : ""}`.trim();
+  return { rows: rows.map((x) => x.r), text, note: own.length ? "" : first.n.ref?.note ?? "" };
 };
 
 /** Listings and vendor rows that may be the part. */
@@ -66,6 +75,12 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
     out.push(c);
   };
   const year = Number(req.year) || null;
+  // the side / position the customer asked for ("left headlight", "صدام امامي")
+  const want = positionsOf([req.partDescription, ...req.searchTerms].join(" "));
+  const pos = (text: string) => {
+    const have = positionsOf(text);
+    return { position: positionLabel(have), positionConflict: want.size ? positionConflict(want, have) : "" };
+  };
 
   // 1. part numbers: exact (and interchange) matches
   for (const pn of req.partNumbers.slice(0, 5)) {
@@ -74,47 +89,42 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
       add({
         id: `L:${l.storeId}:${l.itemId}`, source: "ebay", title: l.title, quantity: l.quantity, inStock: (l.quantity ?? 0) > 0 && l.status === "active",
         price: l.price, currency: l.currency, condition: l.condition, url: l.url, where: l.storeName, cost: null, leadTimeDays: null,
-        partNumbers: l.partNumbers, fitment: l.fits === true ? "fits this car (eBay fitment)" : l.fits === false ? "not listed for this car" : "", yearOk: l.fits ?? null,
+        partNumbers: l.partNumbers,
+        fitment: l.fits === true ? (l.fitNote ? `probably fits: ${l.fitNote}` : "fits this car (eBay fitment)") : l.fits === false ? "not listed for this car" : "",
+        yearOk: l.fits ?? null, position: l.position, positionConflict: l.positionConflict,
       });
     }
     for (const v of r.vendorItems.filter((x) => x.match === "exact" || x.match === "related")) {
       add({
         id: `V:${v.id}`, source: "vendor", title: v.title || v.partNumber, quantity: v.quantity, inStock: v.inStock === true,
         price: v.price, currency: "USD", condition: v.condition, url: "", where: supplierLabel(v.vendorName, v.supplier), cost: v.cost, leadTimeDays: v.leadTimeDays,
-        partNumbers: [v.partNumber, ...v.altPartNumbers], fitment: v.fitment.slice(0, 160), yearOk: null,
+        partNumbers: [v.partNumber, ...v.altPartNumbers], fitment: v.fitment.slice(0, 160), yearOk: null, position: v.position, positionConflict: v.positionConflict,
       });
     }
   }
 
-  // 2. described parts: this car + the part's words in the title
+  // 2. described parts: this car (under any of its names: GCC "Sunny" = US "Versa") + the part's words in the title
   const terms = req.searchTerms.filter((t) => t.length >= 3).slice(0, 8);
-  const model = modelWord(req.model);
-  const make = canonicalMake(req.make);
+  const names = carNames(req.make, req.model, year);
   const partRx = partRegex(terms);
-  if (partRx && (make || model)) {
+  if (partRx && names.length && (req.make || req.model)) {
     const stores = await Store.find({ userId }).select("_id name ebayUserId").lean();
     const storeName = new Map(stores.map((s) => [String(s._id), s.name || s.ebayUserId]));
-    const car: Record<string, unknown>[] = [];
-    const compat: Record<string, unknown> = {};
-    const makeRx = make ? makeRegex(make) : null;
-    if (makeRx) compat.Make = makeRx;
-    if (model) compat.Model = wordRx(model);
-    car.push({ compat: { $elemMatch: compat } });
-    car.push({ $and: [...(makeRx ? [{ title: makeRx }] : []), ...(model ? [{ title: wordRx(model) }] : [])] });
+    const inTable = names.map((n) => ({ compat: { $elemMatch: { Make: n.makeRx, ...(n.modelField ? { Model: n.modelField } : {}) } } }));
+    const inTitle = names.map((n) => ({ $and: [...(req.make || n.ref ? [{ title: n.makeRx }] : []), ...(n.modelText ? [{ title: n.modelText }] : [])] }));
     const listings = await ListingPart.find({
       storeId: { $in: stores.map((s) => s._id) },
       status: "active",
-      $and: [{ $or: car }, { title: partRx }],
+      $and: [{ $or: [...inTable, ...inTitle] }, { title: partRx }],
     })
       .sort({ quantity: -1 })
       .limit(25)
       .lean();
     for (const l of listings as any[]) {
-      const ft = fitText(l.compat, makeRx, model);
+      const cr = carRows(l.compat, names);
       let yearOk: boolean | null = null;
       if (year) {
-        const rows = (l.compat ?? []).filter((r: any) => (!makeRx || makeRx.test(r.Make ?? "")) && (!model || wordRx(model).test(r.Model ?? "")));
-        if (rows.length) yearOk = rows.some((r: any) => Number(r.Year) === year);
+        if (cr.rows.length) yearOk = cr.rows.some((r: any) => Number(r.Year) === year);
         else {
           const spans = yearSpans(l.title);
           if (spans.length) yearOk = spans.some(([a, b]) => year >= a && year <= b);
@@ -123,17 +133,13 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
       add({
         id: `L:${l.storeId}:${l.itemId}`, source: "ebay", title: l.title, quantity: l.quantity, inStock: (l.quantity ?? 0) > 0,
         price: l.price, currency: l.currency, condition: l.condition, url: l.url, where: storeName.get(String(l.storeId)) ?? "", cost: null, leadTimeDays: null,
-        partNumbers: l.partNumbersRaw?.length ? l.partNumbersRaw : l.partNumbers, fitment: ft, yearOk,
+        partNumbers: l.partNumbersRaw?.length ? l.partNumbersRaw : l.partNumbers,
+        fitment: cr.note ? `${cr.text} (${cr.note})` : cr.text, yearOk, ...pos(`${l.title} ${l.placement ?? ""}`),
       });
     }
-    const carRx = [makeRx, model ? wordRx(model) : null].filter(Boolean) as RegExp[];
-    const items = await VendorItem.find({
-      userId,
-      $and: [
-        { $or: [{ $and: carRx.map((rx) => ({ title: rx })) }, { $and: carRx.map((rx) => ({ fitment: rx })) }] },
-        { title: partRx },
-      ],
-    })
+    const carText = (field: "title" | "fitment") =>
+      names.map((n) => ({ $and: [...(req.make || n.ref ? [{ [field]: n.makeRx }] : []), ...(n.modelText ? [{ [field]: n.modelText }] : [])] }));
+    const items = await VendorItem.find({ userId, $and: [{ $or: [...carText("title"), ...carText("fitment")] }, { title: partRx }] })
       .limit(15)
       .lean();
     const vendors = new Map((await Vendor.find({ userId }).select("_id name leadTimeDays noQuantityMeans").lean()).map((v) => [String(v._id), v]));
@@ -141,16 +147,20 @@ export async function findCandidates(userId: Types.ObjectId | string, req: Reque
     for (const v of items as any[]) {
       const vendor = vendors.get(String(v.vendorId));
       const sup = v.sheetId ? sups.get(String(v.sheetId)) : undefined;
+      const text = `${v.title} ${v.fitment ?? ""}`;
       let yearOk: boolean | null = null;
       if (year) {
-        const spans = yearSpans(`${v.title} ${v.fitment}`);
+        const spans = yearSpans(text);
         if (spans.length) yearOk = spans.some(([a, b]) => year >= a && year <= b);
       }
+      const own = names.some((n) => !n.ref && n.makeRx.test(text) && (!n.modelText || n.modelText.test(text)));
+      const other = own ? undefined : names.find((n) => n.ref && n.makeRx.test(text) && (!n.modelText || n.modelText.test(text)));
+      const fit = String(v.fitment ?? "").slice(0, 160);
       add({
         id: `V:${v._id}`, source: "vendor", title: v.title || v.partNumber, quantity: v.quantity, inStock: vendorRowInStock(v, vendor?.noQuantityMeans),
         price: v.price, currency: "USD", condition: v.condition, url: "", where: supplierLabel(vendor?.name ?? "", sup?.supplier ?? ""),
         cost: v.cost, leadTimeDays: sup?.leadTimeDays ?? vendor?.leadTimeDays ?? null,
-        partNumbers: [v.partNumber, ...(v.altPartNumbers ?? [])], fitment: String(v.fitment ?? "").slice(0, 160), yearOk,
+        partNumbers: [v.partNumber, ...(v.altPartNumbers ?? [])], fitment: other?.ref ? `${fit} (${other.ref.note})` : fit, yearOk, ...pos(v.title ?? ""),
       });
     }
   }
@@ -163,6 +173,9 @@ For each candidate that really is a requested part for this car, return it with 
 - high: same part (same part number, or clearly the same part + position/side) and it fits the car/year
 - medium: probably right, but something is unclear (side, year range, trim, engine)
 - low: related, but likely not exactly it
+A candidate's fitment may name the car under another name (a GCC car listed under its US name, e.g. Sunny = Versa): that can
+still be the part, but never higher than medium. A candidate with position_conflict (customer asked for the left, it is the right)
+is not the part: leave it out, or at most low.
 Leave out candidates that are a different part or for another car. Then write a 1-2 sentence summary for the seller's team:
 what we have (where, quantity, price), what is missing, and what to ask the customer if something is unclear (side, year, VIN).`;
 
@@ -217,7 +230,11 @@ export async function matchInventory(userId: Types.ObjectId | string, req: Reque
   }
   // without Claude: exact part-number hits count as sure, the rest as possible
   const plain = (): MatchResult => {
-    const matches = candidates.map((c) => ({ ...c, confidence: (req.partNumbers.length && c.partNumbers.length ? "high" : "low") as "high" | "low", reason: "" }));
+    const matches = candidates.map((c) => ({
+      ...c,
+      confidence: (req.partNumbers.length && c.partNumbers.length && !c.positionConflict ? "high" : "low") as "high" | "low",
+      reason: c.positionConflict ? `Wrong side: ${c.positionConflict}` : "",
+    }));
     return { availability: availabilityOf(matches), summary: "", matches, costUsd: 0, error: "" };
   };
   if (!useClaude) return plain();
@@ -230,6 +247,7 @@ export async function matchInventory(userId: Types.ObjectId | string, req: Reque
         candidates: candidates.map((c) => ({
           id: c.id, source: c.source === "ebay" ? "our eBay listing" : `vendor ${c.where}`, title: c.title, condition: c.condition,
           quantity: c.quantity, in_stock: c.inStock, price: c.price, part_numbers: c.partNumbers.slice(0, 6), fitment: c.fitment, fits_year: c.yearOk,
+          position: c.position, position_conflict: c.positionConflict,
         })),
       },
       schema: MATCH_SCHEMA as any,
@@ -241,7 +259,12 @@ export async function matchInventory(userId: Types.ObjectId | string, req: Reque
     const order = { high: 0, medium: 1, low: 2 };
     const matches = (r.data.matches ?? [])
       .filter((m) => byId.has(m.id))
-      .map((m) => ({ ...byId.get(m.id)!, confidence: m.confidence, reason: m.reason }))
+      .map((m) => {
+        const c = byId.get(m.id)!;
+        // a wrong side is never the part, whatever the model says
+        if (c.positionConflict) return { ...c, confidence: "low" as const, reason: `Wrong side: ${c.positionConflict}. ${m.reason}` };
+        return { ...c, confidence: m.confidence, reason: m.reason };
+      })
       .sort((a, b) => order[a.confidence] - order[b.confidence] || Number(b.inStock) - Number(a.inStock));
     return { availability: availabilityOf(matches), summary: r.data.summary ?? "", matches, costUsd: r.costUsd, error: "" };
   } catch (e: any) {

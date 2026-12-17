@@ -23,6 +23,8 @@ import { researchDeps } from "../src/master/research";
 import { detectHeaderRow, guessMapping, headersOf, mapRow, parseCsv, parseMoney, parseQuantity, readTables } from "../src/master/sheets";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../src/models/Store";
 import { InventoryItem } from "../src/modules/inventory/model";
+import { searchDeps } from "../src/master/search";
+import { vinDeps } from "../src/master/vin";
 
 // ---------------------------------------------------------------- pure helpers
 
@@ -183,6 +185,11 @@ const ITEM = (id: string, over: Partial<EbayItem> = {}): EbayItem =>
   }) as EbayItem;
 
 before(async () => {
+  // no eBay or NHTSA calls from tests unless a test turns them on
+  searchDeps.onDemand = false;
+  vinDeps.fetch = (async () => {
+    throw new Error("offline");
+  }) as any;
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
   server = createApp().listen(0);
@@ -419,7 +426,8 @@ test("research: other eBay listings + Claude; cached; interchange numbers widen 
 
   const s = (await call(`/master/search?q=90919-02240`)).json;
   const denso = s.vendorItems.find((v: any) => v.partNumber === "673-1306");
-  assert.equal(denso.match, "related", "found through the researched interchange number");
+  // Claude named this number from its own knowledge: shown, but not counted as the same part until seen elsewhere
+  assert.equal(denso.match, "possible", "found through the researched interchange number, marked unverified");
   assert.equal(s.research.result.part_name, "Ignition coil");
 
   // $0.40 + $0.40 + $0.40 > $1 budget: the third is refused

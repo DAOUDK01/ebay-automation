@@ -18,6 +18,8 @@ import { analyzeDueLeads } from "../src/leads/process";
 import { ListingPart, Vendor, VendorItem } from "../src/master/models";
 import { researchDeps } from "../src/master/research";
 import { DEFAULT_SETTINGS, Store } from "../src/models/Store";
+import { searchDeps } from "../src/master/search";
+import { vinDeps } from "../src/master/vin";
 
 let mongo: MongoMemoryServer;
 let server: ReturnType<ReturnType<typeof createApp>["listen"]>;
@@ -71,6 +73,11 @@ let matchAnswer: (candidates: any[]) => { summary: string; matches: { id: string
 const calls = { extract: 0, match: 0, lastCandidates: [] as any[] };
 
 before(async () => {
+  // no eBay or NHTSA calls from tests unless a test turns them on
+  searchDeps.onDemand = false;
+  vinDeps.fetch = (async () => {
+    throw new Error("offline");
+  }) as any;
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
   server = createApp().listen(0);
@@ -272,4 +279,30 @@ test("a won/lost lead is closed: the customer's next message starts a new lead; 
   assert.equal(await Lead.countDocuments({ waId: "15550000002" }), 2);
   assert.equal((await call(`/leads/${lead._id}`, "DELETE")).status, 200);
   assert.equal(await LeadMessage.countDocuments({ leadId: lead._id }), 0);
+});
+
+test("wrong side is never the part; a model without a make is still searched; a VIN fills in the car", async () => {
+  // asked for the LEFT headlight, we only have the right one: Claude's "high" is overruled
+  extractAnswer = () => ({ model: "Sunny", partDescription: "left headlight", searchTerms: ["headlight"] });
+  matchAnswer = (c) => ({ summary: "", matches: c.map((x) => ({ id: x.id, confidence: "high", reason: "Sunny headlight" })) });
+  await post(wati({ id: "side1", waId: "15550000090", text: "sunny left headlight" }));
+  await analyzeNow();
+  const side: any = await Lead.findOne({ waId: "15550000090" }).lean();
+  assert.equal(calls.lastCandidates.length, 1, "found with the model alone");
+  assert.equal(calls.lastCandidates[0].position_conflict, "asked for left, this is right");
+  assert.equal(side.ai.matches[0].confidence, "low");
+  assert.notEqual(side.availability, "in_stock");
+
+  // only a VIN: NHTSA's answer fills make / model / year
+  vinDeps.fetch = (async () => ({ ok: true, json: async () => ({ Results: [{ Make: "HONDA", Model: "Civic", ModelYear: "2017", DisplacementL: "2.0" }] }) })) as any;
+  extractAnswer = (t) => ({ vin: "2HGFC2F59HH000000", partNumbers: t.includes("33100") ? ["33100-TBA-A01"] : [] });
+  matchAnswer = (c) => ({ summary: "", matches: c.filter((x) => x.id === ids.civic).map((x) => ({ id: x.id, confidence: "high", reason: "same number" })) });
+  await post(wati({ id: "vin1", waId: "15550000091", text: "33100-TBA-A01 for vin 2HGFC2F59HH000000" }));
+  await analyzeNow();
+  const v: any = await Lead.findOne({ waId: "15550000091" }).lean();
+  assert.deepEqual([v.car.make, v.car.model, v.car.year], ["Honda", "Civic", "2017"]);
+  assert.equal(v.vehicle, "2017 Honda Civic");
+  vinDeps.fetch = (async () => {
+    throw new Error("offline");
+  }) as any;
 });

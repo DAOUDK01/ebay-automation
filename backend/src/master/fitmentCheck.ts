@@ -1,6 +1,7 @@
 /** Does a part fit the customer's vehicle? Matches "2016 Honda Civic EX" against eBay rows and free-text fitment. */
 import type { CompatRow } from "../lib/ebay/types";
 import { MAKE_ALIASES } from "./synonyms";
+import { COMPOUND_MODELS, compactModel, makesNamed, modelIn, otherNamesInText, refMatchesRow, type ModelRef } from "./vehicles";
 
 const compact = (s: string) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -11,6 +12,8 @@ export interface VehicleQuery {
   words: string[];
   /** engine size if given ("2.4L" -> "2.4") */
   liters: string;
+  /** the other names this car is listed under on eBay ("Sunny" -> Nissan Versa) */
+  refs: ModelRef[];
 }
 
 const aliasWord = (w: string) => {
@@ -32,24 +35,52 @@ export function parseVehicle(text: string): VehicleQuery | null {
     .replace(/(\d\.\d)\s*l\b/gi, " ")
     .split(/\s+/)
     .map(compact)
-    .filter((w) => w.length > 0)
-    .map(aliasWord);
-  return { text: t, year, words: rest, liters };
+    .filter((w) => w.length > 0);
+  const words = rest.map(aliasWord);
+  return { text: t, year, words, liters, refs: otherNamesInText(rest, year) };
 }
 
-/** An eBay compatibility row matches when its year is the vehicle's and its model (and make, if named) are in the text. */
-export function rowFits(row: CompatRow, v: VehicleQuery): boolean {
-  if (v.year && Number(row.Year) !== v.year) return false;
-  // an engine size given by the customer must match the row's engine when the row names one
+const engineOk = (row: CompatRow, v: VehicleQuery) => {
   const rowLiters = litersOf(row.Engine ?? "");
-  if (v.liters && rowLiters && rowLiters !== v.liters) return false;
-  const all = v.words.join("");
-  const model = compact(row.Model ?? "");
-  if (!model || !all.includes(model)) return false;
-  const make = compact(row.Make ?? "");
-  // the make may be left out ("2016 Civic"), but a different make named in the text doesn't match
-  const otherWords = v.words.filter((w) => !model.includes(w) && !w.includes(model));
-  return !make || !otherWords.length || otherWords.some((w) => make.includes(w) || w.includes(make)) || otherWords.every((w) => w.length <= 3);
+  return !(v.liters && rowLiters && rowLiters !== v.liters);
+};
+
+/** "yes": listed for this car; "likely": listed for the same car under another name or without detail the customer gave */
+export interface RowFit {
+  how: "yes" | "likely";
+  note: string;
+}
+
+/**
+ * How an eBay compatibility row matches the customer's car:
+ *  - its year is the car's, its engine (if both name one) the same,
+ *  - its model is named as a whole model ("Corolla" doesn't match "Corolla Cross"),
+ *  - its make, when the customer named a make, is that make;
+ * or the row is for another name of the same car (GCC "Sunny" = US "Versa"): likely.
+ */
+export function rowFitsHow(row: CompatRow, v: VehicleQuery): RowFit | null {
+  if (v.year && Number(row.Year) !== v.year) return null;
+  if (!engineOk(row, v)) return null;
+  const how = modelIn(v.words, row.Model ?? "");
+  if (how) {
+    const make = compact(row.Make ?? "");
+    const named = makesNamed(v.words);
+    // the make may be left out ("2016 Civic"), but a different make named in the text doesn't match
+    if (!make || !named.length || named.some((m) => make.includes(m) || m.includes(make))) {
+      return how === "same" ? { how: "yes", note: "" } : { how: "likely", note: `listed for the ${row.Make} ${row.Model} - confirm which version the customer has` };
+    }
+  }
+  for (const ref of v.refs) {
+    if (!v.year || (v.year >= ref.from && v.year <= ref.to)) {
+      if (refMatchesRow(ref, row)) return ref.kind === "same" ? { how: "yes", note: "" } : { how: "likely", note: ref.note };
+    }
+  }
+  return null;
+}
+
+/** An eBay compatibility row is listed for the customer's car (by its own name). */
+export function rowFits(row: CompatRow, v: VehicleQuery): boolean {
+  return rowFitsHow(row, v)?.how === "yes";
 }
 
 /** Year spans in free text: "2016-2018", "16-18", "2016 - 18", "2016+", "2016-on", single years. */
@@ -74,18 +105,36 @@ export function yearSpans(text: string): [number, number][] {
   return out;
 }
 
+/** one free-text segment names the car: two of its words (or the only one), the model as a whole model, the year in range */
+function segFits(seg: string, words: string[], year: number | null, model?: string): boolean {
+  // a longer model the customer didn't name doesn't count as theirs ("Corolla Cross" in the text, customer has a Corolla)
+  const joined = words.join("");
+  let c = compact(seg);
+  for (const cm of COMPOUND_MODELS) if (!joined.includes(cm)) c = c.split(cm).join("|");
+  const hits = words.filter((w) => w.length >= 2 && c.includes(w)).length;
+  if (hits < Math.min(2, words.length)) return false;
+  if (model && !modelIn(seg.split(/[\s,/()]+/).map(compactModel).filter(Boolean), model)) return false;
+  const spans = yearSpans(seg);
+  return !year || !spans.length || spans.some(([a, b]) => year >= a && year <= b);
+}
+
 /**
  * Free-text fitment ("2016-2018 Honda Civic; 2017 Acura ILX"): a part of it matches when it names at least two
  * of the vehicle's words (or the only one) and the year falls in one of its spans (or it names no years).
+ * "likely" when it names the car under its other name (a vendor's "Nissan Versa 2016" for a GCC Sunny).
  */
-export function textFits(text: string, v: VehicleQuery): boolean {
-  if (!text.trim() || !v.words.length) return false;
-  for (const seg of text.split(/[;\n|]+/)) {
-    const c = compact(seg);
-    const hits = v.words.filter((w) => w.length >= 2 && c.includes(w)).length;
-    if (hits < Math.min(2, v.words.length)) continue;
-    const spans = yearSpans(seg);
-    if (!v.year || !spans.length || spans.some(([a, b]) => v.year! >= a && v.year! <= b)) return true;
+export function textFitsHow(text: string, v: VehicleQuery): RowFit | null {
+  if (!String(text ?? "").trim() || !v.words.length) return null;
+  const segs = text.split(/[;\n|]+/);
+  if (segs.some((seg) => segFits(seg, v.words, v.year))) return { how: "yes", note: "" };
+  for (const ref of v.refs) {
+    if (ref.pattern || (v.year && (v.year < ref.from || v.year > ref.to))) continue;
+    const words = [compact(ref.make), ...ref.model.split(/\s+/).map(compact).filter(Boolean)];
+    if (segs.some((seg) => segFits(seg, words, v.year, ref.model))) return ref.kind === "same" ? { how: "yes", note: "" } : { how: "likely", note: ref.note };
   }
-  return false;
+  return null;
+}
+
+export function textFits(text: string, v: VehicleQuery): boolean {
+  return textFitsHow(text, v)?.how === "yes";
 }

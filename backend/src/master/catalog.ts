@@ -47,6 +47,7 @@ export function detailsFields(item: Pick<EbayItem, "title" | "itemSpecifics" | "
     ...numbers(item.title, specPns),
     condition: item.condition ?? "",
     brand: item.itemSpecifics?.Brand?.[0] ?? "",
+    placement: (item.itemSpecifics?.["Placement on Vehicle"] ?? []).join(", ").slice(0, 120),
     compat,
     compatCount: compat.length,
     detailsTitle: item.title,

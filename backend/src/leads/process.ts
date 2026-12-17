@@ -6,6 +6,7 @@
 import type { Types } from "mongoose";
 import { logger } from "../lib/logger";
 import { dedupe } from "../master/partNumbers";
+import { decodeVin } from "../master/vin";
 import { extractRequest } from "./extract";
 import { matchInventory } from "./match";
 import { Lead, LeadMessage, WatiSettings } from "./models";
@@ -40,6 +41,17 @@ export async function analyzeLead(lead: LeadDoc, opts: { reextract?: boolean } =
     // the whole conversation is read again each time, so this replaces earlier guesses
     if (!edited.has("partNumbers")) lead.partNumbers = dedupe(x.partNumbers).slice(0, 10);
     if (x.searchTerms.length) lead.searchTerms = x.searchTerms;
+  }
+  // a VIN fills in what the customer didn't say (make / model / year); what they or the team said stays
+  const vin = lead.car?.vin ?? "";
+  if (vin && (!lead.car?.make || !lead.car?.model || !lead.car?.year)) {
+    const d = await decodeVin(vin).catch(() => null);
+    if (d) {
+      if (!lead.car?.make && d.make && !edited.has("make")) lead.set("car.make", d.make);
+      if (!lead.car?.model && d.model && !edited.has("model")) lead.set("car.model", d.model);
+      if (!lead.car?.year && d.year && !edited.has("year")) lead.set("car.year", String(d.year));
+      if (d.note) note = [note, `VIN: ${d.note}`].filter(Boolean).join(" ");
+    }
   }
   lead.vehicle = [lead.car?.year, lead.car?.make, lead.car?.model].filter(Boolean).join(" ");
   const m = await matchInventory(

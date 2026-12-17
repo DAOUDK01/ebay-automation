@@ -110,6 +110,29 @@ export async function assertBudget(userId: Types.ObjectId | string) {
   }
 }
 
+/**
+ * Which interchange numbers search may treat as the same part: ones seen on eBay listings or in our own data,
+ * not low confidence. Numbers only from Claude's knowledge (or low confidence) stay "unverified" - shown, never
+ * counted as the part. Works on old cached research too (it reads the answer, not the stored list).
+ */
+export function splitInterchange(result: Pick<ResearchAnswer, "interchange_numbers"> | null | undefined, norm: string, legacy: string[] = []) {
+  const trusted = new Set<string>();
+  const unverified = new Set<string>();
+  const list = result?.interchange_numbers;
+  if (!Array.isArray(list)) {
+    for (const n of legacy) if (n.length >= 5 && n !== norm) unverified.add(n);
+  } else {
+    for (const i of list) {
+      const n = normPn(i?.number ?? "");
+      if (n.length < 5 || n === norm) continue;
+      if (i.source !== "knowledge" && i.confidence !== "low") trusted.add(n);
+      else unverified.add(n);
+    }
+  }
+  for (const n of trusted) unverified.delete(n);
+  return { trusted: [...trusted], unverified: [...unverified] };
+}
+
 export async function researchPart(userId: Types.ObjectId | string, partNumber: string, force = false) {
   const norm = normPn(partNumber);
   if (norm.length < 4) throw Object.assign(new Error("Enter a part number (at least 4 letters/digits)"), { status: 400 });
@@ -150,12 +173,12 @@ export async function researchPart(userId: Types.ObjectId | string, partNumber: 
     const r = await researchDeps.ask<ResearchAnswer>({ system: RESEARCH_PROMPT, payload, schema: RESEARCH_SCHEMA as any, ...claudeConfig(), maxTokens: 6000 });
     costUsd = r.costUsd;
     await addMasterUsage(userId, costUsd);
-    const interchange = [...new Set(r.data.interchange_numbers.map((i) => normPn(i.number)).filter((n) => n.length >= 5 && n !== norm))];
+    const { trusted: interchange, unverified: interchangeUnverified } = splitInterchange(r.data, norm);
     return await PartResearch.findOneAndUpdate(
       { userId, norm },
       {
         $set: {
-          partNumber, result: r.data, interchange, costUsd, error: "",
+          partNumber, result: r.data, interchange, interchangeUnverified, costUsd, error: "",
           references: evidence.references.map((x) => ({ itemId: x.itemId, title: x.title, url: x.url, rowCount: x.rowCount })),
           vehicles: evidence.rows.slice(0, 1500).map((x) => ({ row: x.row, support: x.support })),
         },

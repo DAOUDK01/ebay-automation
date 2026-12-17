@@ -181,6 +181,8 @@ const listingPartSchema = new Schema(
     specPartNumbers: { type: [String], default: [] },
     condition: { type: String, default: "" },
     brand: { type: String, default: "" },
+    /** eBay's "Placement on Vehicle" (e.g. "Front, Left"), from the full listing */
+    placement: { type: String, default: "" },
     /** the listing's eBay compatibility table (Year/Make/Model/Trim/Engine) */
     compat: { type: [Schema.Types.Mixed], default: [] },
     compatCount: { type: Number, default: 0 },
@@ -209,7 +211,10 @@ const researchSchema = new Schema(
     /** other eBay listings read, and the vehicles their compatibility tables agree on */
     references: { type: [Schema.Types.Mixed], default: [] },
     vehicles: { type: [Schema.Types.Mixed], default: [] },
+    /** numbers for the same part that search follows: seen in eBay listings / our data, not low confidence */
     interchange: { type: [String], default: [] },
+    /** numbers only Claude named, or with low confidence: shown as "unverified", never counted as the same part */
+    interchangeUnverified: { type: [String], default: [] },
     costUsd: { type: Number, default: 0 },
     error: { type: String, default: "" },
   },
