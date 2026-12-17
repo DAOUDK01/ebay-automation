@@ -9,13 +9,24 @@ import { qtyText, type Fits, type ListingHit, type MatchKind, type Research, typ
 const MATCH: Record<MatchKind, { label: string; color: "green" | "blue" | "yellow" | "gray" }> = {
   exact: { label: "Exact", color: "green" },
   related: { label: "Same part", color: "blue" },
+  possible: { label: "Unverified number", color: "yellow" },
   partial: { label: "Similar number", color: "yellow" },
   keyword: { label: "Keyword", color: "gray" },
 };
 
 function MatchBadge({ m, via }: { m: MatchKind; via: string }) {
   return (
-    <span title={m === "related" ? `Shares the number ${via} with an exact match` : m === "partial" ? `Number starts the same: ${via}` : undefined}>
+    <span
+      title={
+        m === "related"
+          ? `Shares the number ${via} with an exact match`
+          : m === "possible"
+            ? `${via} was named only by Claude's research (not seen on eBay listings or our data) - check before quoting`
+            : m === "partial"
+              ? `Number starts the same: ${via}`
+              : undefined
+      }
+    >
       <Badge color={MATCH[m].color}>{MATCH[m].label}</Badge>
     </span>
   );
@@ -28,9 +39,28 @@ const FIT_STYLE: Record<Fits, { kind: "success" | "warning" | "error" | "info"; 
   unknown: { kind: "info", icon: <CircleHelp className="h-5 w-5" />, title: "Fitment unknown" },
 };
 
-function FitDot({ fits }: { fits?: boolean | null }) {
+function FitDot({ fits, note }: { fits?: boolean | null; note?: string }) {
   if (fits === null || fits === undefined) return null;
+  if (fits && note) {
+    return (
+      <span title={note}>
+        <Badge color="yellow">probably fits</Badge>
+      </span>
+    );
+  }
   return fits ? <Badge color="green">fits</Badge> : <Badge color="red">no match</Badge>;
+}
+
+/** where the part goes, and a warning when it's the other side from what was asked */
+function Position({ position, conflict }: { position: string; conflict: string }) {
+  if (conflict) {
+    return (
+      <span title={conflict}>
+        <Badge color="red">wrong side: {position}</Badge>
+      </span>
+    );
+  }
+  return position ? <span className="text-xs text-slate-500">{position}</span> : null;
 }
 
 /** Plain text the staff can paste into a reply. */
@@ -108,7 +138,15 @@ export function SearchResults({ data, onSearch, onChanged }: { data: SearchResul
               <div className="font-semibold">
                 {FIT_STYLE[data.vehicle.fits].title}: {data.vehicle.text}
               </div>
+              {data.vehicle.vin && (
+                <div className="text-xs">
+                  VIN {data.vehicle.vin.vin}
+                  {data.vehicle.vin.make ? ` → ${[data.vehicle.vin.year, data.vehicle.vin.make, data.vehicle.vin.model, data.vehicle.vin.liters && `${data.vehicle.vin.liters}L`].filter(Boolean).join(" ")}` : ""}
+                  {data.vehicle.vin.source === "vin" ? " (from the VIN's codes)" : " (NHTSA)"}
+                </div>
+              )}
               <div>{data.vehicle.reason}</div>
+              {data.vehicle.position && <div className="text-xs">Side / position asked for: {data.vehicle.position}</div>}
               {data.vehicle.matches.length > 0 && (
                 <div className="mt-1 text-xs">
                   {data.vehicle.matches.slice(0, 6).map((r, i) => (
@@ -119,6 +157,12 @@ export function SearchResults({ data, onSearch, onChanged }: { data: SearchResul
               )}
             </div>
           </div>
+        </Alert>
+      )}
+
+      {!!data.readNow && (
+        <Alert kind="success">
+          Read {data.readNow} listing{data.readNow === 1 ? "" : "s"} from eBay just now for their fitment.
         </Alert>
       )}
 
@@ -180,6 +224,7 @@ function ListingsCard({ hits, showFit, loading, onLoad }: { hits: ListingHit[]; 
                       {[h.condition, h.brand, h.sku && `SKU ${h.sku}`, h.status !== "active" && h.status].filter(Boolean).join(" · ")}
                     </div>
                     {h.partNumbers.length > 0 && <div className="mt-0.5 text-xs text-slate-400">Numbers: {h.partNumbers.join(", ")}</div>}
+                    <Position position={h.position} conflict={h.positionConflict} />
                   </td>
                   <td className="px-3 py-2 align-top text-slate-600">{h.storeName}</td>
                   <td className="px-3 py-2 text-right align-top font-semibold">
@@ -191,7 +236,7 @@ function ListingsCard({ hits, showFit, loading, onLoad }: { hits: ListingHit[]; 
                   <td className="px-3 py-2 align-top">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {h.detailsLoaded ? <span className="text-slate-600">{h.compatCount} rows</span> : <span className="text-slate-400">not read yet</span>}
-                      {showFit && <FitDot fits={h.fits} />}
+                      {showFit && <FitDot fits={h.fits} note={h.fitNote} />}
                       {h.status === "active" && (
                         <Button size="sm" variant="ghost" loading={loading === h.itemId} onClick={() => onLoad(h)}>
                           {h.detailsLoaded ? "Re-read" : "Load fitment"}
@@ -245,6 +290,7 @@ function VendorsCard({ hits, showFit }: { hits: VendorHit[]; showFit: boolean })
                     <div className="font-medium text-slate-800">{h.partNumber}</div>
                     <div className="text-xs text-slate-500">{[h.title, h.brand, h.condition, h.vendorSku && `SKU ${h.vendorSku}`].filter(Boolean).join(" · ")}</div>
                     {h.altPartNumbers.length > 0 && <div className="text-xs text-slate-400">Also: {h.altPartNumbers.join(", ")}</div>}
+                    <Position position={h.position} conflict={h.positionConflict} />
                   </td>
                   <td className="px-3 py-2 text-right align-top font-semibold">
                     <span className={cx((h.quantity ?? 0) > 0 || (h.quantity === null && h.inStock) ? "text-emerald-700" : "text-slate-400")}>{qtyText(h.quantity, h.inStock)}</span>
@@ -252,7 +298,8 @@ function VendorsCard({ hits, showFit }: { hits: VendorHit[]; showFit: boolean })
                   <td className="px-3 py-2 text-right align-top">{h.cost === null ? "—" : money(h.cost)}</td>
                   <td className="px-3 py-2 text-right align-top">{h.price === null ? "—" : money(h.price)}</td>
                   <td className="max-w-xs px-3 py-2 align-top text-xs text-slate-600">
-                    {showFit && <FitDot fits={h.fits} />} {h.fitment ? h.fitment.slice(0, 160) + (h.fitment.length > 160 ? "…" : "") : "—"}
+                    {showFit && <FitDot fits={h.fits} note={h.fitNote} />} {h.fitment ? h.fitment.slice(0, 160) + (h.fitment.length > 160 ? "…" : "") : "—"}
+                    {showFit && h.fitNote && <div className="text-slate-500">{h.fitNote}</div>}
                   </td>
                 </tr>
               ))}

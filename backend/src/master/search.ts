@@ -2,12 +2,32 @@
 import type { Types } from "mongoose";
 import { groupFitment } from "../lib/description";
 import type { CompatRow } from "../lib/ebay/types";
-import { Store } from "../models/Store";
-import { parseVehicle, rowFits, textFits } from "./fitmentCheck";
+import { ConnectionRejected } from "../lib/ebay/auth";
+import { clientsFor } from "../lib/ebay/sell";
+import { logger } from "../lib/logger";
+import { Store, type StoreDocument } from "../models/Store";
+import { loadDetails } from "./catalog";
+import { parseVehicle, rowFitsHow, textFitsHow, type RowFit } from "./fitmentCheck";
 import { ListingPart, PartResearch, Vendor, VendorItem } from "./models";
 import { isLetterCode, isPartNumberLike, normPn } from "./partNumbers";
+import { positionConflict, positionLabel, positionsOf, POSITION_WORDS, type Pos } from "./position";
+import { splitInterchange } from "./research";
 import { makeRegex, MAKE_ALIASES, PART_SYNONYMS, partRegex } from "./synonyms";
 import { suppliersFor, supplierLabel } from "./suppliers";
+import { decodeVin, findVin, vinText, type DecodedVin } from "./vin";
+
+/** at most this many listings are read from eBay during one search (the rest wait for the background sync) */
+export const ON_DEMAND_DETAILS = 6;
+
+/** Swappable in tests. */
+export const searchDeps = {
+  /** read one of our listings in full from eBay now (fitment table + specifics); false = never during a search */
+  loadDetails: async (storeId: string, itemId: string): Promise<boolean> => {
+    const store = (await Store.findById(storeId)) as StoreDocument | null;
+    return store ? loadDetails(store, clientsFor(store).trading, itemId) : false;
+  },
+  onDemand: true,
+};
 
 /** a vendor row counts as available: a quantity above 0, "in stock", or no stock info at a vendor whose sheet lists what it has */
 export const vendorRowInStock = (d: { quantity?: number | null; inStock?: boolean | null }, noQuantityMeans = "in_stock") =>
@@ -18,7 +38,7 @@ export const vendorRowInStock = (d: { quantity?: number | null; inStock?: boolea
  * part ("lamp, tail", "taillamp"); makes match their aliases ("chevy"); years are left to the vehicle check.
  */
 export function keywordConditions(query: string): RegExp[] {
-  let rest = ` ${String(query ?? "").toLowerCase()} `;
+  let rest = ` ${String(query ?? "").toLowerCase()} `.replace(POSITION_WORDS, " ");
   const out: RegExp[] = [];
   const forms = Object.entries(PART_SYNONYMS)
     .flatMap(([canon, list]) => [canon, ...list])
@@ -41,7 +61,8 @@ export function keywordConditions(query: string): RegExp[] {
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const LIMIT = 60;
 
-export type MatchKind = "exact" | "related" | "partial" | "keyword";
+/** "possible": shares a number only Claude named (or with low confidence) - shown, never counted as the part */
+export type MatchKind = "exact" | "related" | "possible" | "partial" | "keyword";
 
 export interface ListingHit {
   source: "ebay";
@@ -65,6 +86,12 @@ export interface ListingHit {
   compatCount: number;
   detailsLoaded: boolean;
   fits?: boolean | null;
+  /** why it only probably fits ("the GCC Sunny is sold in the US as the Nissan Versa") */
+  fitNote?: string;
+  /** where the part goes ("front left"), "" when unknown */
+  position: string;
+  /** the customer asked for another side / position ("asked for left, this is right") */
+  positionConflict: string;
 }
 
 export interface VendorHit {
@@ -93,6 +120,9 @@ export interface VendorHit {
   vendorSku: string;
   updatedAt: Date;
   fits?: boolean | null;
+  fitNote?: string;
+  position: string;
+  positionConflict: string;
 }
 
 export type Fits = "yes" | "likely" | "no" | "unknown";
@@ -118,10 +148,12 @@ export interface SearchResult {
     fromListings: number;
     vendorText: { vendorName: string; partNumber: string; text: string }[];
   };
-  vehicle: null | { text: string; fits: Fits; reason: string; matches: CompatRow[] };
+  vehicle: null | { text: string; fits: Fits; reason: string; matches: CompatRow[]; vin?: DecodedVin | null; position?: string };
   research: any;
   /** listings matched that haven't been read in full yet (no fitment table known) */
   missingDetails: number;
+  /** listings read from eBay during this search */
+  readNow: number;
 }
 
 const isRelevant = (q: string) => (isPartNumberLike(q) || isLetterCode(q)) && normPn(q).length >= 4;
@@ -148,11 +180,13 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
     addL(await L({ $or: [{ partNumbers: norm }, { skuNorm: norm }] }), "exact", () => norm);
     addV(await V({ partNumbers: norm }), "exact", () => norm);
     research = await PartResearch.findOne({ userId, norm }).lean();
-    // the same part under other numbers: interchange numbers on our listings / vendor rows / from research
+    // research numbers: only ones seen on eBay listings / our data count as the same part
+    const ix = research ? splitInterchange(research.result as any, norm, (research.interchange as string[]) ?? []) : { trusted: [], unverified: [] };
+    // the same part under other numbers: interchange numbers on our listings / vendor rows / trusted research
     const related = new Set<string>([
       ...[...listings.values()].flatMap((l) => l.doc.partNumbers ?? []),
       ...[...items.values()].flatMap((i) => i.doc.partNumbers ?? []),
-      ...((research?.interchange as string[]) ?? []),
+      ...ix.trusted,
     ]);
     related.delete(norm);
     const rel = [...related].filter((n) => n.length >= 5).slice(0, 40);
@@ -171,6 +205,13 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
         addV(await V({ partNumbers: { $in: hop2 } }), "related", (d) => pick2(d.partNumbers));
       }
     }
+    // numbers only Claude named: shown as "possible", not followed further
+    const unverified = ix.unverified.filter((n) => !related.has(n)).slice(0, 20);
+    if (unverified.length) {
+      const pickU = (pns: string[]) => pns.find((p) => unverified.includes(p)) ?? "";
+      addL(await L({ partNumbers: { $in: unverified } }), "possible", (d) => pickU(d.partNumbers));
+      addV(await V({ partNumbers: { $in: unverified } }), "possible", (d) => pickU(d.partNumbers));
+    }
     // nothing under this exact number: numbers that start with it ("12345" -> "12345A")
     if (!listings.size && !items.size && norm.length >= 5) {
       const prefix = new RegExp(`^${esc(norm)}`);
@@ -187,7 +228,45 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
     }
   }
 
+  // a VIN instead of (or with) the car: decoded into year / make / model / engine
+  let vin: DecodedVin | null = null;
+  const vinIn = findVin(vehicleText);
+  if (vinIn) {
+    vin = await decodeVin(vinIn).catch(() => null);
+    const rest = vehicleText.replace(new RegExp(vinIn, "i"), " ").trim();
+    if (vin) vehicleText = [vinText(vin), rest].filter(Boolean).join(" ");
+  }
   const vehicle = parseVehicle(vehicleText);
+  // the side / position asked for, in the search or with the car ("left headlight", "civic front")
+  const want = positionsOf(`${query} ${vehicleText}`);
+
+  // listings we'd answer with but haven't read in full yet: read a few from eBay now
+  let readNow = 0;
+  if (searchDeps.onDemand) {
+    const due = [...listings.values()]
+      .filter((l) => l.doc.status === "active" && !l.doc.detailsAt && (l.match === "exact" || l.match === "related" || (vehicle && l.match === "keyword")))
+      .slice(0, ON_DEMAND_DETAILS);
+    readNow = await readListingsNow(due.map((l) => l.doc));
+    if (due.length) {
+      const fresh = await ListingPart.find({ _id: { $in: due.map((l) => l.doc._id) } }).lean();
+      for (const f of fresh as any[]) {
+        const k = `${f.storeId}:${f.itemId}`;
+        const l = listings.get(k);
+        if (l) l.doc = f;
+      }
+    }
+  }
+
+  const fitOf = (rows: CompatRow[]): RowFit | null => {
+    if (!vehicle || !rows?.length) return null;
+    let best: RowFit | null = null;
+    for (const r of rows) {
+      const f = rowFitsHow(r, vehicle);
+      if (f?.how === "yes") return f;
+      if (f && !best) best = f;
+    }
+    return best;
+  };
   const listingHits: ListingHit[] = [...listings.values()].map(({ doc: d, match, via }) => ({
     source: "ebay",
     match,
@@ -208,7 +287,12 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
     partNumbers: d.partNumbersRaw ?? [],
     compatCount: d.compatCount ?? 0,
     detailsLoaded: !!d.detailsAt && !d.detailsError,
-    fits: vehicle && d.compatCount ? (d.compat as CompatRow[]).some((r) => rowFits(r, vehicle)) : null,
+    ...(() => {
+      if (!vehicle || !d.compatCount) return { fits: null };
+      const f = fitOf(d.compat as CompatRow[]);
+      return { fits: !!f, fitNote: f?.how === "likely" ? f.note : "" };
+    })(),
+    ...posFields(`${d.title} ${d.placement ?? ""}`, want),
   }));
   const suppliers = await suppliersFor([...items.values()].map((x) => x.doc));
   const vendorHits: VendorHit[] = [...items.values()].map(({ doc: d, match, via }) => {
@@ -237,19 +321,26 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
       fitment: d.fitment,
       vendorSku: d.vendorSku,
       updatedAt: d.updatedAt,
-      fits: vehicle && d.fitment ? textFits(d.fitment, vehicle) : null,
+      ...(() => {
+        if (!vehicle || !d.fitment) return { fits: null };
+        const f = textFitsHow(d.fitment, vehicle);
+        return { fits: !!f, fitNote: f?.how === "likely" ? f.note : "" };
+      })(),
+      ...posFields(`${d.title ?? ""} ${d.fitment ?? ""}`, want),
     };
   });
-  const order: Record<MatchKind, number> = { exact: 0, related: 1, partial: 2, keyword: 3 };
+  const order: Record<MatchKind, number> = { exact: 0, related: 1, possible: 2, partial: 3, keyword: 4 };
   const inStockFirst = (q: number | null, active = true) => (active && (q ?? 0) > 0 ? 0 : 1);
-  listingHits.sort((a, b) => order[a.match] - order[b.match] || inStockFirst(a.quantity, a.status === "active") - inStockFirst(b.quantity, b.status === "active") || (b.quantity ?? 0) - (a.quantity ?? 0));
-  vendorHits.sort((a, b) => order[a.match] - order[b.match] || inStockFirst(a.quantity ?? (a.inStock ? 1 : 0)) - inStockFirst(b.quantity ?? (b.inStock ? 1 : 0)));
+  // the wrong side / position goes last within its group
+  const sideLast = (h: { positionConflict: string }) => (h.positionConflict ? 1 : 0);
+  listingHits.sort((a, b) => order[a.match] - order[b.match] || sideLast(a) - sideLast(b) || inStockFirst(a.quantity, a.status === "active") - inStockFirst(b.quantity, b.status === "active") || (b.quantity ?? 0) - (a.quantity ?? 0));
+  vendorHits.sort((a, b) => order[a.match] - order[b.match] || sideLast(a) - sideLast(b) || inStockFirst(a.quantity ?? (a.inStock ? 1 : 0)) - inStockFirst(b.quantity ?? (b.inStock ? 1 : 0)));
 
   // availability and fitment count only the part asked for (exact + same-part numbers), not loose matches
   const hasSamePart = [...listingHits, ...vendorHits].some((h) => h.match === "exact" || h.match === "related");
   const strong = (m: MatchKind) => !hasSamePart || m === "exact" || m === "related";
-  const liveL = listingHits.filter((h) => strong(h.match) && h.status === "active");
-  const liveV = vendorHits.filter((h) => strong(h.match));
+  const liveL = listingHits.filter((h) => strong(h.match) && h.status === "active" && !h.positionConflict);
+  const liveV = vendorHits.filter((h) => strong(h.match) && !h.positionConflict);
   const docsUsed = [...listings.values()].filter((l) => strong(l.match) && l.doc.compatCount);
   const rows: CompatRow[] = [];
   const seen = new Set<string>();
@@ -266,18 +357,29 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
 
   let vehicleOut: SearchResult["vehicle"] = null;
   if (vehicle) {
-    const matches = rows.filter((r) => rowFits(r, vehicle));
+    const fitsRows = rows.map((r) => ({ r, f: rowFitsHow(r, vehicle) })).filter((x) => x.f);
+    const exact = fitsRows.filter((x) => x.f!.how === "yes");
+    const other = fitsRows.filter((x) => x.f!.how === "likely");
     const researchRows: CompatRow[] = ((research?.vehicles as any[]) ?? []).map((v) => v.row ?? v);
-    const researchFit = researchRows.some((r) => rowFits(r, vehicle)) ||
-      ((research?.result?.fitment as any[]) ?? []).some((f) => textFits(`${f.years} ${f.make} ${f.model}`, vehicle));
+    const researchFit = researchRows.some((r) => rowFitsHow(r, vehicle)) ||
+      ((research?.result?.fitment as any[]) ?? []).some((f) => textFitsHow(`${f.years} ${f.make} ${f.model}`, vehicle));
+    const vendorFit = vendorText.map((t) => textFitsHow(t.text, vehicle)).filter(Boolean) as RowFit[];
     let fits: Fits = "unknown";
     let reason = "No fitment information for this part yet.";
-    if (matches.length) {
+    let matches = exact.map((x) => x.r);
+    if (exact.length) {
       fits = "yes";
       reason = `Listed for this vehicle in eBay's compatibility table of our listing${docsUsed.length > 1 ? "s" : ""}.`;
-    } else if (vendorText.some((t) => textFits(t.text, vehicle))) {
+    } else if (other.length) {
+      fits = "likely";
+      reason = `Listed for the ${other[0].r.Make} ${other[0].r.Model}: ${other[0].f!.note}.`;
+      matches = other.map((x) => x.r);
+    } else if (vendorFit.some((f) => f.how === "yes")) {
       fits = "likely";
       reason = "A vendor sheet's fitment text mentions this vehicle - check the details.";
+    } else if (vendorFit.length) {
+      fits = "likely";
+      reason = `A vendor sheet lists it under another name of this car: ${vendorFit[0].note}.`;
     } else if (researchFit) {
       fits = "likely";
       reason = "Found in the research (other eBay listings / Claude) - not in our own listing's table.";
@@ -285,7 +387,10 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
       fits = "no";
       reason = `Not in the fitment we have (${rows.length} vehicle rows${vendorText.length ? " + vendor notes" : ""}).`;
     }
-    vehicleOut = { text: vehicle.text, fits, reason, matches: matches.slice(0, 50) };
+    if (vin?.note) reason += ` VIN: ${vin.note}`;
+    vehicleOut = { text: vehicle.text, fits, reason, matches: matches.slice(0, 50), vin, position: positionLabel(want) };
+  } else if (vin) {
+    vehicleOut = { text: vin.vin, fits: "unknown", reason: `Couldn't read the car from this VIN. ${vin.note}`, matches: [], vin, position: positionLabel(want) };
   }
 
   return {
@@ -305,5 +410,36 @@ export async function searchParts(userId: Types.ObjectId | string, q: string, ve
     vehicle: vehicleOut,
     research,
     missingDetails: listingHits.filter((h) => strong(h.match) && h.status === "active" && !h.detailsLoaded).length,
+    readNow,
   };
+}
+
+/** where a part goes, and whether that's what was asked for */
+function posFields(text: string, want: Set<Pos>) {
+  const have = positionsOf(text);
+  return { position: positionLabel(have), positionConflict: want.size ? positionConflict(want, have) : "" };
+}
+
+/**
+ * Read listings in full from eBay now (a few, at most 3 at a time, within ~12 seconds): their fitment table is
+ * what the answer needs. A listing that fails is left for the background sync (which retries it).
+ */
+async function readListingsNow(docs: any[]): Promise<number> {
+  if (!docs.length) return 0;
+  let done = 0;
+  const queue = [...docs];
+  const work = async () => {
+    for (let d = queue.shift(); d; d = queue.shift()) {
+      try {
+        if (await searchDeps.loadDetails(String(d.storeId), d.itemId)) done++;
+      } catch (e: any) {
+        if (!(e instanceof ConnectionRejected)) logger.warn(`search: couldn't read listing ${d.itemId} now: ${e?.message ?? e}`);
+        queue.length = 0;
+      }
+    }
+  };
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([Promise.all([work(), work(), work()]), new Promise((r) => (timer = setTimeout(r, 12_000)))]);
+  clearTimeout(timer);
+  return done;
 }

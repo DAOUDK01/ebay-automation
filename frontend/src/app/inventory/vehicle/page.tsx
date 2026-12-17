@@ -20,6 +20,10 @@ interface EbayRow {
   imageUrl: string;
   partNumbers: string[];
   fits: "yes" | "likely" | "check";
+  /** listed under another name of the car (GCC Sunny = US Versa): why it probably fits */
+  note: string;
+  /** where the part goes ("front left") */
+  position: string;
   family: string;
 }
 interface VendorRow {
@@ -36,6 +40,8 @@ interface VendorRow {
   price: number | null;
   fitment: string;
   fits: "likely" | "check";
+  note: string;
+  position: string;
   family: string;
 }
 interface VehicleResult {
@@ -51,6 +57,19 @@ const FIT = {
   likely: { label: "Year range fits", color: "blue" },
   check: { label: "Check year", color: "gray" },
 } as const;
+
+/** the fit, and when it is through another name of the car, that name and why */
+function FitBadge({ fits, note }: { fits: keyof typeof FIT; note: string }) {
+  if (note) {
+    return (
+      <span title={note}>
+        <Badge color="yellow">Probably fits</Badge>
+        <div className="mt-0.5 max-w-[14rem] text-xs text-slate-500">{note}</div>
+      </span>
+    );
+  }
+  return <Badge color={FIT[fits].color}>{FIT[fits].label}</Badge>;
+}
 
 export default function VehiclePage() {
   return (
@@ -185,13 +204,13 @@ function ByVehicle() {
                         <a href={r.url} target="_blank" rel="noreferrer" className="font-medium text-brand-700 hover:underline">
                           {r.title} <ExternalLink className="inline h-3 w-3" />
                         </a>
-                        <div className="text-xs text-slate-500">{[r.condition, r.partNumbers.slice(0, 3).join(", "), r.family !== "other" && r.family].filter(Boolean).join(" · ")}</div>
+                        <div className="text-xs text-slate-500">{[r.position, r.condition, r.partNumbers.slice(0, 3).join(", "), r.family !== "other" && r.family].filter(Boolean).join(" · ")}</div>
                       </td>
                       <td className="table-td">{r.storeName}</td>
                       <td className={cx("table-td num font-semibold", (r.quantity ?? 0) > 0 ? "text-emerald-700" : "text-slate-400")}>{r.quantity ?? "—"}</td>
                       <td className="table-td num">{money(r.price, r.currency)}</td>
                       <td className="table-td">
-                        <Badge color={FIT[r.fits].color}>{FIT[r.fits].label}</Badge>
+                        <FitBadge fits={r.fits} note={r.note} />
                       </td>
                     </tr>
                   ))}
@@ -231,11 +250,14 @@ function ByVehicle() {
                         {r.supplier && <div className="text-xs text-slate-500">{r.vendorName}</div>}
                         {r.leadTimeDays !== null && <div className="text-xs text-slate-500">{r.leadTimeDays} days</div>}
                       </td>
-                      <td className="table-td max-w-xs text-xs text-slate-600">{r.fitment || "—"}</td>
+                      <td className="table-td max-w-xs text-xs text-slate-600">
+                        {r.fitment || "—"}
+                        {r.position && <div className="text-slate-500">{r.position}</div>}
+                      </td>
                       <td className={cx("table-td num font-semibold", r.inStock ? "text-emerald-700" : "text-slate-400")}>{qtyText(r.quantity, r.inStock)}</td>
                       <td className="table-td num">{money(r.cost)}</td>
                       <td className="table-td">
-                        <Badge color={FIT[r.fits].color}>{FIT[r.fits].label}</Badge>
+                        <FitBadge fits={r.fits} note={r.note} />
                       </td>
                     </tr>
                   ))}

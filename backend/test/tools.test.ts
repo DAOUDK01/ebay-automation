@@ -10,12 +10,16 @@ import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../src/app";
 import { encrypt } from "../src/lib/crypto";
-import { parseVehicle, rowFits, textFits, yearSpans } from "../src/master/fitmentCheck";
-import { ListingPart, Vendor, VendorItem, VendorSheet } from "../src/master/models";
-import { keywordConditions, vendorRowInStock } from "../src/master/search";
+import { parseVehicle, rowFits, rowFitsHow, textFits, textFitsHow, yearSpans } from "../src/master/fitmentCheck";
+import { ListingPart, PartResearch, Vendor, VendorItem, VendorSheet } from "../src/master/models";
+import { positionConflict, positionLabel, positionsOf } from "../src/master/position";
+import { splitInterchange } from "../src/master/research";
+import { carNames } from "../src/master/vehicles";
+import { keywordConditions, searchDeps, vendorRowInStock } from "../src/master/search";
 import { canonicalMake, partRegex, partVariants } from "../src/master/synonyms";
 import { partFamily } from "../src/master/tools";
 import { DEFAULT_SETTINGS, Store } from "../src/models/Store";
+import { decodeVin, localDecode, vinDeps, vinMake, vinYear } from "../src/master/vin";
 
 let mongo: MongoMemoryServer;
 let server: ReturnType<ReturnType<typeof createApp>["listen"]>;
@@ -33,6 +37,11 @@ const call = async (path: string, method = "GET", body?: unknown) => {
 };
 
 before(async () => {
+  // no eBay or NHTSA calls from tests unless a test turns them on
+  searchDeps.onDemand = false;
+  vinDeps.fetch = (async () => {
+    throw new Error("offline");
+  }) as any;
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
   server = createApp().listen(0);
@@ -210,4 +219,146 @@ test("vendor stock list: stock / condition / cost filters, sorting, page sizes, 
   assert.ok(Array.isArray(facets.json.conditions));
   assert.equal(facets.json.sampled, false, "a small vendor: every row counted");
   assert.ok(facets.json.conditions.every((c: any) => typeof c.count === "number"));
+});
+
+// ---------------------------------------------------------------- stronger part finding: names, VIN, sides, trust, on-demand fitment
+
+test("models: whole model only, GCC names find the US listing as 'probably fits'", () => {
+  const fit = (v: string, row: any) => rowFitsHow(row, parseVehicle(v)!);
+  assert.equal(fit("2016 Toyota Corolla", { Year: "2016", Make: "Toyota", Model: "Corolla" })?.how, "yes");
+  assert.equal(fit("2022 Toyota Corolla Cross", { Year: "2022", Make: "Toyota", Model: "Corolla" }), null, "a Corolla Cross isn't a Corolla");
+  assert.equal(fit("2022 Toyota Corolla", { Year: "2022", Make: "Toyota", Model: "Corolla Cross" }), null);
+  assert.equal(fit("2015 Toyota Land Cruiser Prado", { Year: "2015", Make: "Toyota", Model: "Land Cruiser" }), null);
+  assert.equal(fit("2020 Mazda CX-30", { Year: "2020", Make: "Mazda", Model: "3" }), null, "the 3 in CX-30 isn't a Mazda 3");
+  assert.equal(fit("2016 Mazda 3", { Year: "2016", Make: "Mazda", Model: "3" })?.how, "yes");
+  assert.equal(fit("2016 mazda6", { Year: "2016", Make: "Mazda", Model: "6" })?.how, "yes", "another spelling is a plain yes");
+  const sunny = fit("2016 Nissan Sunny", { Year: "2016", Make: "Nissan", Model: "Versa" });
+  assert.equal(sunny?.how, "likely");
+  assert.match(sunny!.note, /Versa/);
+  assert.equal(fit("2010 Nissan Sunny", { Year: "2010", Make: "Nissan", Model: "Versa" }), null, "older Sunnys aren't the Versa");
+  assert.equal(fit("2018 kia cerato", { Year: "2018", Make: "Kia", Model: "Forte" })?.how, "likely");
+  assert.equal(fit("2017 Mercedes C200", { Year: "2017", Make: "Mercedes-Benz", Model: "C300" })?.how, "likely");
+  assert.equal(fit("2017 Mercedes C200", { Year: "2017", Make: "Mercedes-Benz", Model: "E300" }), null);
+  assert.equal(fit("2017 chevy silverado", { Year: "2017", Make: "Chevrolet", Model: "Silverado 1500" })?.how, "likely");
+  assert.equal(fit("2017 silverado 2500", { Year: "2017", Make: "Chevrolet", Model: "Silverado 1500" }), null);
+  assert.equal(textFitsHow("Nissan Versa 2012-2019", parseVehicle("2016 Nissan Sunny")!)?.how, "likely");
+  assert.equal(textFitsHow("Toyota Corolla Cross 2020-2023", parseVehicle("2021 Toyota Corolla")!), null);
+  assert.deepEqual(carNames("Nissan", "Sunny", 2016).map((n) => n.model), ["Sunny", "Versa"]);
+});
+
+test("sides: read in English and Arabic; the other side is a conflict, a pair isn't", () => {
+  assert.equal(positionLabel(positionsOf("2016-2018 Honda Civic Front Left Headlight")), "front left");
+  assert.equal(positionLabel(positionsOf("Lamp, tail RH")), "right");
+  assert.equal(positionLabel(positionsOf("فانوس يمين امامي")), "front right");
+  assert.equal(positionLabel(positionsOf("Headlights pair LH & RH")), "left & right");
+  assert.equal(positionLabel(positionsOf("Rear View Mirror")), "", "rear view isn't a position");
+  assert.equal(positionLabel(positionsOf("Chevy Silverado LT tail light")), "", "LT is a trim");
+  assert.equal(positionConflict(positionsOf("left headlight"), positionsOf("Headlight Right")), "asked for left, this is right");
+  assert.equal(positionConflict(positionsOf("left headlight"), positionsOf("Headlights pair LH & RH")), "");
+  assert.equal(positionConflict(positionsOf("left headlight"), positionsOf("Headlight")), "", "unknown side isn't a conflict");
+});
+
+test("interchange: only numbers seen on listings / our data count as the same part", () => {
+  const r = splitInterchange(
+    {
+      interchange_numbers: [
+        { number: "HO2502165", brand: "", source: "ebay_listings", confidence: "medium" },
+        { number: "99999-ZZZ", brand: "", source: "knowledge", confidence: "medium" },
+        { number: "LOW-12345", brand: "", source: "our_data", confidence: "low" },
+      ],
+    },
+    "33100TBAA01",
+  );
+  assert.deepEqual(r.trusted, ["HO2502165"]);
+  assert.deepEqual(r.unverified.sort(), ["99999ZZZ", "LOW12345"]);
+});
+
+test("VIN: year from the 10th character, maker from the first ones; NHTSA used when it answers; cached", async () => {
+  assert.equal(vinYear("1HGCM82633A004352"), 2003);
+  assert.equal(vinYear("JN1BV7AR0GM000000"), 2016);
+  assert.equal(vinMake("JN1BV7AR0GM000000"), "Nissan");
+  assert.equal(vinMake("JTHBK1GG0F2000000"), "Lexus");
+  const local = localDecode("JN1BV7AR0GM000000");
+  assert.deepEqual([local.make, local.year, local.source], ["Nissan", 2016, "vin"]);
+  let fetched = 0;
+  vinDeps.fetch = (async () => {
+    fetched++;
+    return { ok: true, json: async () => ({ Results: [{ Make: "HONDA", Model: "Civic", ModelYear: "2017", DisplacementL: "2.0" }] }) };
+  }) as any;
+  const d = await decodeVin("2HGFC2F59HH000000");
+  assert.deepEqual([d!.make, d!.model, d!.year, d!.liters, d!.source], ["Honda", "Civic", 2017, "2.0", "nhtsa"]);
+  await decodeVin("2HGFC2F59HH000000");
+  assert.equal(fetched, 1, "decoded once");
+  assert.equal(await decodeVin("not a vin"), null);
+  // search: a VIN as the vehicle is read as the car
+  const r = await call(`/master/search?q=33100-TBA-A01&vehicle=${encodeURIComponent("2HGFC2F59HH000000")}`);
+  assert.equal(r.json.vehicle.text, "2017 Honda Civic 2.0L");
+  assert.equal(r.json.vehicle.fits, "yes");
+  assert.equal(r.json.vehicle.vin.model, "Civic");
+  vinDeps.fetch = (async () => {
+    throw new Error("offline");
+  }) as any;
+});
+
+test("search: GCC name, wrong side flagged and not counted, unverified numbers kept apart", async () => {
+  const store = await Store.findOne({ userId });
+  const extra = await ListingPart.insertMany([
+    { userId, storeId: store!._id, itemId: "90", title: "Nissan Versa Sedan Front Bumper Cover", price: 120, quantity: 2, status: "active", currency: "USD", partNumbers: ["620223BA0H"], compat: [{ Year: "2016", Make: "Nissan", Model: "Versa" }], compatCount: 1, detailsAt: new Date() },
+  ]);
+  try {
+    const sunny = await call(`/master/search?q=62022-3BA0H&vehicle=${encodeURIComponent("2016 Nissan Sunny")}`);
+    assert.equal(sunny.json.vehicle.fits, "likely");
+    assert.match(sunny.json.vehicle.reason, /Versa/);
+    assert.equal(sunny.json.listings[0].fits, true);
+    assert.match(sunny.json.listings[0].fitNote, /Versa/);
+
+    // wrong side: asked for the right headlight, listing 1 is the left one
+    const right = await call(`/master/search?q=${encodeURIComponent("civic headlight right")}`);
+    const one = right.json.listings.find((l: any) => l.itemId === "1");
+    const four = right.json.listings.find((l: any) => l.itemId === "4");
+    assert.equal(one.positionConflict, "asked for right, this is left");
+    assert.equal(four.positionConflict, "");
+    assert.ok(right.json.listings.indexOf(four) < right.json.listings.indexOf(one), "the right side first");
+
+    const pn = await call(`/master/search?q=33100-TBA-A01&vehicle=${encodeURIComponent("2017 Honda Civic right")}`);
+    assert.equal(pn.json.vehicle.position, "right");
+    assert.equal(pn.json.availability.ebayQuantity, 0, "a left headlight isn't stock for a right one");
+
+    // an interchange number only Claude named: shown as "possible", not "same part"
+    await PartResearch.create({
+      userId, partNumber: "84196789", norm: "84196789", interchange: [],
+      result: { interchange_numbers: [{ number: "620223BA0H", brand: "", source: "knowledge", confidence: "medium" }], fitment: [] },
+    });
+    const tail = await call(`/master/search?q=84196789`);
+    const bumper = tail.json.listings.find((l: any) => l.itemId === "90");
+    assert.equal(bumper.match, "possible");
+    assert.equal(tail.json.availability.ebayListings, 1, "only the tail lamp counts");
+  } finally {
+    await ListingPart.deleteMany({ _id: { $in: extra.map((x) => x._id) } });
+    await PartResearch.deleteMany({ userId, norm: "84196789" });
+  }
+});
+
+test("search: listings not read yet are read from eBay during the search (a few)", async () => {
+  const store = await Store.findOne({ userId });
+  await ListingPart.create({ userId, storeId: store!._id, itemId: "91", title: "Toyota RAV4 Water Pump 16100-29415", price: 60, quantity: 1, status: "active", currency: "USD", partNumbers: ["1610029415"] });
+  const reads: string[] = [];
+  searchDeps.onDemand = true;
+  searchDeps.loadDetails = async (storeId, itemId) => {
+    reads.push(itemId);
+    await ListingPart.updateOne({ storeId, itemId }, { $set: { compat: [{ Year: "2014", Make: "Toyota", Model: "RAV4" }], compatCount: 1, detailsAt: new Date(), detailsError: "" } });
+    return true;
+  };
+  try {
+    const r = await call(`/master/search?q=16100-29415&vehicle=${encodeURIComponent("2014 toyota rav4")}`);
+    assert.deepEqual(reads, ["91"]);
+    assert.equal(r.json.readNow, 1);
+    assert.equal(r.json.vehicle.fits, "yes", "the fitment read just now answers the question");
+    assert.equal(r.json.missingDetails, 0);
+    await call(`/master/search?q=16100-29415`);
+    assert.deepEqual(reads, ["91"], "read once");
+  } finally {
+    searchDeps.onDemand = false;
+    await ListingPart.deleteMany({ storeId: store!._id, itemId: "91" });
+  }
 });

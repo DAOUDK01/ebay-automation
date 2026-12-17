@@ -36,6 +36,10 @@ export interface Match {
   partNumbers: string[];
   fitment: string;
   yearOk: boolean | null;
+  /** where the part goes ("front left"); older checks don't have it */
+  position?: string;
+  /** the customer asked for another side */
+  positionConflict?: string;
   confidence: "high" | "medium" | "low";
   reason: string;
 }

@@ -5,11 +5,12 @@ import { yearSpans } from "./fitmentCheck";
 import { ListingPart, Vendor, VendorItem } from "./models";
 import { dedupe, normPn, splitPartNumbers } from "./partNumbers";
 import { vendorRowInStock } from "./search";
-import { canonicalMake, makeRegex, modelWord, PART_SYNONYMS, partRegex } from "./synonyms";
+import { positionLabel, positionsOf } from "./position";
+import { canonicalMake, makeRegex, PART_SYNONYMS, partRegex } from "./synonyms";
+import { carNames, rowName } from "./vehicles";
 import { suppliersFor, supplierLabel } from "./suppliers";
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const wordRx = (w: string) => new RegExp(`(?:^|[^a-z0-9])${esc(w.trim()).replace(/\\? /g, "[\\s-]?")}`, "i");
 
 async function storesOf(userId: Types.ObjectId | string) {
   const stores = await Store.find({ userId }).select("_id name ebayUserId").lean();
@@ -39,53 +40,58 @@ export interface VehicleQuery {
  */
 export async function partsForVehicle(userId: Types.ObjectId | string, q: VehicleQuery) {
   const make = canonicalMake(q.make);
-  const model = modelWord(q.model ?? "");
-  const makeRx = makeRegex(make);
-  if (!makeRx) throw Object.assign(new Error("Choose a make"), { status: 400 });
-  const modelRx = model ? wordRx(model) : null;
-  const partRx = q.part?.trim() ? partRegex([q.part.trim()]) : null;
   const year = Number(q.year) || null;
+  // the car under its own name, then under the names eBay lists it by (GCC "Sunny" -> US "Versa")
+  const names = make ? carNames(make, q.model ?? "", year) : [];
+  if (!names.length) throw Object.assign(new Error("Choose a make"), { status: 400 });
+  const model = names[0].model;
+  const partRx = q.part?.trim() ? partRegex([q.part.trim()]) : null;
   const { ids, name } = await storesOf(userId);
 
-  const compat: Record<string, unknown> = { Make: makeRx };
-  if (modelRx) compat.Model = modelRx;
+  const inTable = names.map((n) => ({ compat: { $elemMatch: { Make: n.makeRx, ...(n.modelField ? { Model: n.modelField } : {}) } } }));
+  const inTitle = names.map((n) => ({ $and: [{ title: n.makeRx }, ...(n.modelText ? [{ title: n.modelText }] : [])] }));
   const listings = await ListingPart.find({
     storeId: { $in: ids },
     status: "active",
-    $and: [
-      { $or: [{ compat: { $elemMatch: compat } }, { $and: [{ title: makeRx }, ...(modelRx ? [{ title: modelRx }] : [])] }] },
-      ...(partRx ? [{ title: partRx }] : []),
-    ],
+    $and: [{ $or: [...inTable, ...inTitle] }, ...(partRx ? [{ title: partRx }] : [])],
   })
-    .select("storeId itemId title price currency quantity condition url imageUrl partNumbersRaw compat compatCount")
+    .select("storeId itemId title price currency quantity condition url imageUrl partNumbersRaw compat compatCount placement")
     .sort({ quantity: -1 })
     .limit(300)
     .lean();
 
   const ebay = [];
   for (const l of listings as any[]) {
-    const rows = (l.compat ?? []).filter((r: any) => makeRx.test(r.Make ?? "") && (!modelRx || modelRx.test(r.Model ?? "")));
+    const rows = (l.compat ?? []).map((r: any) => ({ r, n: rowName(names, r) })).filter((x: any) => x.n);
+    const ownRows = rows.filter((x: any) => !x.n.ref);
     let fits: "yes" | "likely" | "check" = "check";
+    let note = "";
     if (year) {
       if (rows.length) {
-        if (!rows.some((r: any) => Number(r.Year) === year)) continue; // eBay's table says: not this year
-        fits = "yes";
+        const yr = rows.filter((x: any) => Number(x.r.Year) === year);
+        if (!yr.length) continue; // eBay's table says: not this year
+        const own = yr.find((x: any) => !x.n.ref);
+        fits = own ? "yes" : "likely";
+        if (!own) note = yr[0].n.ref.note;
       } else {
         const spans = yearSpans(l.title);
         if (spans.length && !spans.some(([a, b]) => year >= a && year <= b)) continue;
         fits = spans.length ? "likely" : "check";
       }
-    } else fits = rows.length ? "yes" : "likely";
+    } else {
+      fits = ownRows.length ? "yes" : "likely";
+      if (!ownRows.length && rows.length) note = rows[0].n.ref.note;
+    }
     ebay.push({
       storeId: String(l.storeId), storeName: name.get(String(l.storeId)) ?? "", itemId: l.itemId, title: l.title, price: l.price, currency: l.currency,
-      quantity: l.quantity, condition: l.condition, url: l.url, imageUrl: l.imageUrl, partNumbers: l.partNumbersRaw ?? [], fits, family: partFamily(l.title),
+      quantity: l.quantity, condition: l.condition, url: l.url, imageUrl: l.imageUrl, partNumbers: l.partNumbersRaw ?? [], fits, note,
+      position: positionLabel(positionsOf(`${l.title} ${l.placement ?? ""}`)), family: partFamily(l.title),
     });
   }
 
   const vendors = await vendorsOf(userId);
-  const carCond = [{ fitment: makeRx }, ...(modelRx ? [{ fitment: modelRx }] : [])];
-  const carTitle = [{ title: makeRx }, ...(modelRx ? [{ title: modelRx }] : [])];
-  const items = await VendorItem.find({ userId, $and: [{ $or: [{ $and: carCond }, { $and: carTitle }] }, ...(partRx ? [{ title: partRx }] : [])] })
+  const carText = (field: "fitment" | "title") => names.map((n) => ({ $and: [{ [field]: n.makeRx }, ...(n.modelText ? [{ [field]: n.modelText }] : [])] }));
+  const items = await VendorItem.find({ userId, $and: [{ $or: [...carText("fitment"), ...carText("title")] }, ...(partRx ? [{ title: partRx }] : [])] })
     .select("vendorId sheetId partNumber altPartNumbers title condition quantity inStock cost price fitment")
     .limit(300)
     .lean();
@@ -93,8 +99,11 @@ export async function partsForVehicle(userId: Types.ObjectId | string, q: Vehicl
   const vendor = [];
   for (const v of items as any[]) {
     let fits: "likely" | "check" = "check";
+    const text = `${v.fitment ?? ""} ${v.title ?? ""}`;
+    const viaOther = names.find((n) => n.ref && n.makeRx.test(text) && (!n.modelText || n.modelText.test(text)));
+    const viaOwn = names.find((n) => !n.ref && n.makeRx.test(text) && (!n.modelText || n.modelText.test(text)));
     if (year) {
-      const spans = yearSpans(`${v.fitment ?? ""} ${v.title ?? ""}`);
+      const spans = yearSpans(text);
       if (spans.length && !spans.some(([a, b]) => year >= a && year <= b)) continue;
       if (spans.length) fits = "likely";
     } else fits = "likely";
@@ -104,7 +113,8 @@ export async function partsForVehicle(userId: Types.ObjectId | string, q: Vehicl
       id: String(v._id), vendorId: String(v.vendorId), vendorName: vd?.name ?? "", supplier: sup?.supplier ?? "",
       leadTimeDays: sup?.leadTimeDays ?? vd?.leadTimeDays ?? null, partNumber: v.partNumber,
       title: v.title, condition: v.condition, quantity: v.quantity, inStock: vendorRowInStock(v, vd?.noQuantityMeans), cost: v.cost, price: v.price,
-      fitment: String(v.fitment ?? "").slice(0, 200), fits, family: partFamily(`${v.title}`),
+      fitment: String(v.fitment ?? "").slice(0, 200), fits, note: !viaOwn && viaOther?.ref ? viaOther.ref.note : "",
+      position: positionLabel(positionsOf(v.title ?? "")), family: partFamily(`${v.title}`),
     });
   }
   const families: Record<string, number> = {};

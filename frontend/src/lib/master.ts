@@ -1,5 +1,5 @@
 /** Master Inventory (all eBay accounts + vendors): API shapes and small helpers. */
-export type MatchKind = "exact" | "related" | "partial" | "keyword";
+export type MatchKind = "exact" | "related" | "possible" | "partial" | "keyword";
 export type Fits = "yes" | "likely" | "no" | "unknown";
 
 export interface ListingHit {
@@ -23,6 +23,12 @@ export interface ListingHit {
   compatCount: number;
   detailsLoaded: boolean;
   fits?: boolean | null;
+  /** fits through another name of the car (GCC Sunny = US Versa): why */
+  fitNote?: string;
+  /** where the part goes ("front left"), "" when unknown */
+  position: string;
+  /** the customer asked for another side ("asked for left, this is right") */
+  positionConflict: string;
 }
 
 export interface VendorHit {
@@ -50,6 +56,9 @@ export interface VendorHit {
   vendorSku: string;
   updatedAt: string;
   fits?: boolean | null;
+  fitNote?: string;
+  position: string;
+  positionConflict: string;
 }
 
 export interface Research {
@@ -83,9 +92,20 @@ export interface SearchResult {
     fromListings: number;
     vendorText: { vendorName: string; partNumber: string; text: string }[];
   };
-  vehicle: null | { text: string; fits: Fits; reason: string; matches: Record<string, string>[] };
+  vehicle: null | {
+    text: string;
+    fits: Fits;
+    reason: string;
+    matches: Record<string, string>[];
+    /** decoded from a VIN typed as the vehicle */
+    vin?: null | { vin: string; make: string; model: string; year: number | null; liters: string; source: "nhtsa" | "vin"; note: string };
+    /** side / position asked for ("front left") */
+    position?: string;
+  };
   research: Research | null;
   missingDetails: number;
+  /** listings read from eBay during this search */
+  readNow?: number;
 }
 
 export interface StoreIndex {

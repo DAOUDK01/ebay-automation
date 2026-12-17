@@ -462,8 +462,9 @@ function Matches({ matches }: { matches: Match[] }) {
                   <span className="font-medium text-slate-800">{m.title}</span>
                 )}
                 <div className="text-xs text-slate-500">
-                  {[m.condition, m.partNumbers.slice(0, 3).join(", "), m.fitment].filter(Boolean).join(" · ")}
+                  {[m.position, m.condition, m.partNumbers.slice(0, 3).join(", "), m.fitment].filter(Boolean).join(" · ")}
                   {m.yearOk === false && <span className="text-rose-600"> · year not covered</span>}
+                  {m.positionConflict && <span className="text-rose-600"> · wrong side ({m.positionConflict})</span>}
                 </div>
               </td>
               <td className="px-3 py-2 align-top">
