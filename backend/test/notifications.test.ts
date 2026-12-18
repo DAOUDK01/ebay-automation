@@ -15,8 +15,11 @@ import { USER_SCOPES } from "../src/lib/ebay/auth";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../src/models/Store";
 import {
   buildSubscribeXml,
+  checkIfDue,
+  checkSubscription,
   ensureSubscribed,
   expectedSignature,
+  logDropped,
   makeTrigger,
   MessageNotify,
   notificationUrl,
@@ -287,6 +290,44 @@ test("webhook: answers 200 at once, syncs the matching account, ignores forged o
     notificationDeps.syncNow = real;
     Object.assign(env.ebay, saved);
   }
+});
+
+test("subscription check: only reads, hides another app's address, each part fails alone, once per day/restart", async () => {
+  const url = "https://app.example.com/api/ebay/notifications";
+  const names: string[] = [];
+  const t = {
+    async call(name: string, xml: string): Promise<any> {
+      names.push(name);
+      if (name === "GetNotificationsUsage") throw new Error("[1] usage not available");
+      if (/>Application</.test(xml))
+        return { ApplicationDeliveryPreferences: { ApplicationEnable: "Enable", ApplicationURL: "https://other.example.com/hook?key=secret", DeliveryURLDetails: { DeliveryURLName: "listing_optimizer_messages", DeliveryURL: url, Status: "Enable" } } };
+      return { UserDeliveryPreferenceArray: { NotificationEnable: [{ EventType: "AskSellerQuestion", EventEnable: "Enable" }] } };
+    },
+  };
+  const c: any = await checkSubscription(t, url);
+  assert.deepEqual(c.app, { enabled: "Enable", mainUrl: "other: other.example.com", named: [{ name: "listing_optimizer_messages", url: "ours", status: "Enable" }] });
+  assert.deepEqual(c.user, { deliveryName: "", events: [{ event: "AskSellerQuestion", enable: "Enable" }] });
+  assert.match(c.usage.error, /usage not available/);
+  assert.doesNotMatch(JSON.stringify(c), /secret/);
+  assert.ok(names.every((n) => n.startsWith("Get")), "nothing on eBay is changed");
+
+  const store = await makeStore(undefined, "check_seller");
+  names.length = 0;
+  const started = Date.now() - 1000;
+  assert.ok(await checkIfDue(store._id, t, started));
+  assert.equal(names.length, 3);
+  assert.equal(await checkIfDue(store._id, t, started), null, "not again the same day");
+  assert.equal(names.length, 3);
+  assert.ok(await checkIfDue(store._id, t, Date.now() + 1000), "again after a restart");
+  assert.ok((await MessageNotify.findOne({ storeId: store._id }).lean())?.check);
+});
+
+test("dropped alerts are logged, at most once a minute per reason", () => {
+  const now = Date.now();
+  assert.equal(logDropped("test reason", "", now), true);
+  assert.equal(logDropped("test reason", "", now + 1000), false);
+  assert.equal(logDropped("another test reason", "", now + 1000), true);
+  assert.equal(logDropped("test reason", "", now + 61_000), true);
 });
 
 test("status API + turn on button", async () => {

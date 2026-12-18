@@ -37,6 +37,9 @@ const notifySchema = new Schema(
     lastNotificationAt: { type: Date, default: null },
     lastEvent: { type: String, default: "" },
     notifications: { type: Number, default: 0 },
+    /** what eBay itself reports about the subscription (see checkSubscription) */
+    checkedAt: { type: Date, default: null },
+    check: { type: Schema.Types.Mixed, default: null },
   },
   { timestamps: true },
 );
@@ -119,7 +122,109 @@ export async function ensureSubscribed(storeId: Types.ObjectId, trading: Pick<Tr
   return subscribe(storeId, trading, url);
 }
 
+// ---------------------------------------------------------------- check (read only)
+
+const list = (v: any): any[] => (v === undefined || v === null || v === "" ? [] : Array.isArray(v) ? v : [v]);
+
+/** Our own address in full; of any other (the keyset may be shared with another app) only the host. */
+function showUrl(raw: string, ours: string): string {
+  if (!raw) return "";
+  if (raw === ours) return "ours";
+  try {
+    return `other: ${new URL(raw).host}`;
+  } catch {
+    return "other: unreadable address";
+  }
+}
+
+export interface SubscriptionCheck {
+  app: { enabled: string; mainUrl: string; named: { name: string; url: string; status: string }[] } | { error: string };
+  user: { deliveryName: string; events: { event: string; enable: string }[] } | { error: string };
+  /** the last 2 days */
+  usage: { delivered: number; queuedNew: number; queuedPending: number; expired: number; errors: number; details: string[] } | { error: string };
+}
+
+/**
+ * Ask eBay what it has saved for this account's alerts and whether it delivered any. Only Get... calls:
+ * nothing on eBay changes. Each part fails on its own.
+ */
+export async function checkSubscription(trading: Pick<TradingClient, "call">, url = notificationUrl(), now = new Date()): Promise<SubscriptionCheck> {
+  const part = async <T>(run: () => Promise<T>): Promise<T | { error: string }> => {
+    try {
+      return await run();
+    } catch (e: any) {
+      return { error: String(e?.message ?? e).slice(0, 300) };
+    }
+  };
+  const app = await part(async () => {
+    const r = await trading.call("GetNotificationPreferences", "<PreferenceLevel>Application</PreferenceLevel>", 1);
+    const p = r?.ApplicationDeliveryPreferences;
+    return {
+      enabled: txt(p?.ApplicationEnable),
+      mainUrl: showUrl(txt(p?.ApplicationURL).trim(), url),
+      named: list(p?.DeliveryURLDetails).map((d) => ({
+        name: txt(d.DeliveryURLName) === DELIVERY_NAME ? DELIVERY_NAME : "(another app's)",
+        url: showUrl(txt(d.DeliveryURL).trim(), url),
+        status: txt(d.Status),
+      })),
+    };
+  });
+  const user = await part(async () => {
+    const r = await trading.call("GetNotificationPreferences", "<PreferenceLevel>User</PreferenceLevel>", 1);
+    return {
+      deliveryName: txt(r?.DeliveryURLName),
+      events: list(r?.UserDeliveryPreferenceArray?.NotificationEnable).map((e) => ({ event: txt(e.EventType), enable: txt(e.EventEnable) })),
+    };
+  });
+  const usage = await part(async () => {
+    const from = new Date(now.getTime() - 2 * 86_400_000);
+    const r = await trading.call("GetNotificationsUsage", `<StartTime>${from.toISOString()}</StartTime><EndTime>${now.toISOString()}</EndTime>`, 1);
+    const s = r?.NotificationStatistics;
+    const n = (v: any) => Number(txt(v)) || 0;
+    return {
+      delivered: n(s?.DeliveredCount),
+      queuedNew: n(s?.QueuedNewCount),
+      queuedPending: n(s?.QueuedPendingCount),
+      expired: n(s?.ExpiredCount),
+      errors: n(s?.ErrorCount),
+      details: list(r?.NotificationDetailsArray?.NotificationDetails)
+        .slice(0, 5)
+        .map((d) => [txt(d.Type), txt(d.DeliveryStatus), showUrl(txt(d.DeliveryURL).trim(), url), txt(d.ErrorMessage).slice(0, 150)].filter(Boolean).join(" / ")),
+    };
+  });
+  return { app, user, usage };
+}
+
+/** Once a day, and after a restart: save what eBay reports and write it to the log. Never throws. */
+export async function checkIfDue(storeId: Types.ObjectId, trading: Pick<TradingClient, "call">, startedAt = STARTED_AT) {
+  try {
+    const st = await MessageNotify.findOne({ storeId }).select("checkedAt").lean();
+    const last = st?.checkedAt ? new Date(st.checkedAt).getTime() : 0;
+    if (last >= startedAt && Date.now() - last < 24 * 3600_000) return null;
+    const check = await checkSubscription(trading);
+    await MessageNotify.updateOne({ storeId }, { $set: { checkedAt: new Date(), check } }, { upsert: true });
+    logger.info(`instant messages: eBay's alert settings for ${storeId}: ${JSON.stringify(check)}`);
+    return check;
+  } catch (e: any) {
+    logger.warn(`instant messages: couldn't check the alert settings for ${storeId}: ${e?.message ?? e}`);
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------- receive
+
+const dropped = new Map<string, { at: number; more: number }>();
+/** Say why an alert was ignored; at most once a minute per reason, since anyone can post to the address. */
+export function logDropped(reason: string, detail = "", now = Date.now()): boolean {
+  const d = dropped.get(reason);
+  if (d && now - d.at < 60_000) {
+    d.more++;
+    return false;
+  }
+  logger.warn(`instant messages: ignored a notification - ${reason}${detail ? ` (${detail})` : ""}${d?.more ? `, and ${d.more} more since the last such line` : ""}`);
+  dropped.set(reason, { at: now, more: 0 });
+  return true;
+}
 
 const tag = (xml: string, name: string) => {
   const m = new RegExp(`<(?:[\\w-]+:)?${name}\\b[^>]*>([\\s\\S]*?)</(?:[\\w-]+:)?${name}>`, "i").exec(xml);

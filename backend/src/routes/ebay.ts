@@ -10,7 +10,7 @@ import { logger } from "../lib/logger";
 import { requireAuth, sessionUserId } from "../middleware/auth";
 import { HttpError, parseBody } from "../middleware/error";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../models/Store";
-import { makeTrigger, MessageNotify, parseNotification, subscribe, verifyNotification } from "../modules/messages/notifications";
+import { logDropped, makeTrigger, MessageNotify, parseNotification, subscribe, verifyNotification } from "../modules/messages/notifications";
 import { runAccountSync } from "../services/accountSync";
 
 const router = Router();
@@ -32,12 +32,13 @@ router.post("/notifications", express.text({ type: () => true, limit: "2mb" }), 
     const n = parseNotification(typeof req.body === "string" ? req.body : "");
     const verdict = verifyNotification(n);
     if (verdict === "invalid") {
-      logger.warn(`instant messages: ignored a notification with a bad signature (${n.event || "no event"})`);
+      logDropped("bad signature", `event ${JSON.stringify(n.event.slice(0, 40))}`);
       return;
     }
-    if (!n.recipient) return;
+    if (!n.recipient) return void logDropped("no recipient in it", `event ${JSON.stringify(n.event.slice(0, 40))}`);
     const rx = new RegExp(`^${n.recipient.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
     const stores = await Store.find({ ebayUserId: rx }).select("_id").lean();
+    if (!stores.length) logDropped("its recipient is not a connected store", `recipient ${JSON.stringify(n.recipient.slice(0, 64))}, event ${JSON.stringify(n.event.slice(0, 40))}`);
     for (const s of stores) {
       await MessageNotify.updateOne(
         { storeId: s._id },

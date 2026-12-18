@@ -321,6 +321,8 @@ router.get("/notifications", async (req, res) => {
     lastNotificationAt: st?.lastNotificationAt ?? null,
     notifications: st?.notifications ?? 0,
     signaturesVerified: Boolean(env.ebay.devId),
+    checkedAt: st?.checkedAt ?? null,
+    check: st?.check ?? null,
   });
 });
 
