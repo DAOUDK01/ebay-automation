@@ -5,6 +5,7 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { env } from "../config/env";
 import { logger } from "../lib/logger";
+import { customerFromLead } from "../customers/link";
 import { HttpError, parseBody } from "../middleware/error";
 import { dedupe, isPartNumberLike } from "../master/partNumbers";
 import { AVAILABILITY, Lead, LEAD_STATUSES, LeadMessage, WatiSettings } from "./models";
@@ -225,6 +226,10 @@ export function leadsRouter() {
       if (request.partDescription !== undefined) lead.searchTerms = [];
       await analyzeLead(lead, { reextract: false });
     } else await lead.save();
+    // an agent, a quote, a win or a loss: the customer behind it shows in the team's progress (Customers)
+    if (assignee !== undefined || status !== undefined) {
+      await customerFromLead(lead.toObject(), { createdBy: lead.assignee, create: !!lead.assignee || ["quoted", "won"].includes(lead.status), statusChanged: status !== undefined });
+    }
     res.json({ lead: publicLead(lead, watiAccount((await settingsFor(uid(req))).endpoint)) });
   });
 

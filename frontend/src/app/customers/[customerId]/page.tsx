@@ -11,7 +11,7 @@ import { Alert, Badge, Button, Card, cx, Loading } from "@/components/ui";
 import { api, dateTime, fetcher, timeAgo } from "@/lib/api";
 import {
   ACTIVITIES, addDays, carText, dayText, fieldsOf, INTERESTS, labelOf, nameOf, SOURCES, stageOf, STAGES, TYPES,
-  type Activity, type Customer, type CustomerPage,
+  type Activity, type Customer, type CustomerPage, type LogType,
 } from "@/lib/customers";
 import { AVAIL, LEAD_STATUSES } from "@/lib/leads";
 import { docDate, fmt, statusOf } from "@/lib/quotes";
@@ -26,7 +26,7 @@ export default function CustomerDetailPage() {
   const [busy, setBusy] = useState("");
 
   const back = (
-    <Link href="/customers" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+    <Link href="/customers/all" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
       <ArrowLeft className="h-4 w-4" /> All customers
     </Link>
   );
@@ -65,7 +65,7 @@ export default function CustomerDetailPage() {
     await run("delete", async () => {
       await api(`/customers/${id}`, { method: "DELETE" });
       toast.success("Customer deleted");
-      router.push("/customers");
+      router.push("/customers/all");
     });
   }
 
@@ -212,6 +212,9 @@ export default function CustomerDetailPage() {
             <div className="space-y-3">
               <Quick label="Stage" value={c.stage} options={STAGES} disabled={!!busy} onChange={(stage) => patch({ stage })} />
               <Quick label="Interest" value={c.interest} options={INTERESTS} disabled={!!busy} onChange={(interest) => patch({ interest })} />
+              {(c.dealValue > 0 || c.closeOn) && (
+                <p className="text-sm text-slate-600">{[c.dealValue > 0 && fmt(c.dealValue, "AED"), c.closeOn && `expected to close ${dayText(c.closeOn)}`].filter(Boolean).join(" · ")}</p>
+              )}
               <Assign value={c.assignee} disabled={!!busy} onChange={(assignee) => patch({ assignee })} />
               {c.stage === "lost" && c.lostReason && <p className="text-sm text-slate-600">Lost because: {c.lostReason}</p>}
             </div>
@@ -273,7 +276,7 @@ function Assign({ value, disabled, onChange }: { value: string; disabled: boolea
 /** Write down a call, message, visit or note, and when to get back to them. */
 function LogCard({ c, today, onSaved }: { c: Customer; today: string; onSaved: (c: Customer) => void }) {
   const team = useTeam();
-  const [type, setType] = useState<Activity["type"]>("call");
+  const [type, setType] = useState<LogType>("call");
   const [text, setText] = useState("");
   const [by, setBy] = useState("");
   const [next, setNext] = useState("");
@@ -344,8 +347,8 @@ function LogCard({ c, today, onSaved }: { c: Customer; today: string; onSaved: (
             <label className="block">
               <span className="label">Who</span>
               <select className="input w-auto" value={by} onChange={(e) => setBy(e.target.value)}>
-                <option value="">Me</option>
-                {team.map((t) => (
+                <option value="">{c.assignee || "Me"}</option>
+                {team.filter((t) => t !== c.assignee).map((t) => (
                   <option key={t}>{t}</option>
                 ))}
               </select>
@@ -362,14 +365,16 @@ function LogCard({ c, today, onSaved }: { c: Customer; today: string; onSaved: (
             <li key={a.id} className="flex items-start justify-between gap-3 text-sm">
               <div className="min-w-0">
                 <div className="text-xs text-slate-500">
-                  <span className="font-medium text-slate-700">{labelOf(ACTIVITIES, a.type)}</span> · {dateTime(a.at)}
+                  <span className="font-medium text-slate-700">{a.type === "stage" ? `${stageOf(a.from).label} → ${stageOf(a.to).label}` : labelOf(ACTIVITIES, a.type)}</span> · {dateTime(a.at)}
                   {a.by && ` · ${a.by}`}
                 </div>
-                <p className="mt-0.5 whitespace-pre-wrap break-words text-slate-800">{a.text}</p>
+                {a.text && <p className="mt-0.5 whitespace-pre-wrap break-words text-slate-800">{a.text}</p>}
               </div>
-              <Button size="sm" variant="ghost" aria-label="Delete log entry" onClick={() => remove(a)}>
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
+              {a.type !== "stage" && (
+                <Button size="sm" variant="ghost" aria-label="Delete log entry" onClick={() => remove(a)}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              )}
             </li>
           ))}
         </ul>

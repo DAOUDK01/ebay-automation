@@ -4,7 +4,7 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { HttpError, parseBody } from "../middleware/error";
 import { User } from "../models/User";
-import { advanceStage } from "../customers/link";
+import { advanceStage, customerFromLead } from "../customers/link";
 import { Customer } from "../customers/models";
 import { Lead } from "../leads/models";
 import { CURRENCIES, nextNumber, Quote, QUOTE_STATUSES, QuoteSettings } from "./models";
@@ -209,6 +209,8 @@ export function quotesRouter() {
       const lead: any = await Lead.findOne({ _id: oid(leadId), userId }).lean();
       if (!lead) throw new HttpError(404, "Lead not found");
       draft.leadId = lead._id;
+      // a quotation makes them a deal to follow: they join Customers
+      if (!customerId) draft.customerId = (await customerFromLead(lead, { createdBy: draft.createdBy })).customer!._id;
       draft.customer = { name: lead.name ?? "", phone: lead.waId ? `+${lead.waId}` : "" };
       draft.vehicle = { make: lead.car?.make ?? "", model: lead.car?.model ?? "", year: lead.car?.year ?? "", vin: lead.car?.vin ?? "" };
       // the parts we found for them first (price from our listing), then what they asked for
@@ -230,7 +232,7 @@ export function quotesRouter() {
     const quote = new Quote({ ...draft, ...body });
     quote.total = withTotals(quote).total;
     await quote.save();
-    await advanceStage(userId, { customerId, phone: quote.customer?.phone }, "quoted");
+    await advanceStage(userId, { customerId: quote.customerId, phone: quote.customer?.phone }, "quoted");
     res.status(201).json({ quote: publicQuote(quote) });
   });
 
