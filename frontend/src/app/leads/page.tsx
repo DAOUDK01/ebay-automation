@@ -1,5 +1,5 @@
 "use client";
-import { ExternalLink, FileText, Loader2, MessageCircle, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
+import { ExternalLink, FileText, Loader2, MessageCircle, Plus, RefreshCw, Sparkles, Trash2, UserPlus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
@@ -320,6 +320,26 @@ function LeadDetail({ id, team, onChanged, onClose }: { id: string; team: string
             }}
           >
             <FileText className="h-4 w-4" /> Make quotation
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={busy === "customer"}
+            disabled={!!busy}
+            title="Keep this person, their car and request in Customers"
+            onClick={async () => {
+              setBusy("customer");
+              try {
+                const r = await api<{ customer: { id: string }; created: boolean }>("/customers/from-lead", { body: { leadId: id } });
+                toast.success(r.created ? "Saved to Customers" : "Already in Customers: updated");
+                router.push(`/customers/${r.customer.id}`);
+              } catch (e: any) {
+                toast.error(e.message);
+                setBusy(null);
+              }
+            }}
+          >
+            <UserPlus className="h-4 w-4" /> Save customer
           </Button>
           <Button size="sm" variant="ghost" onClick={remove} aria-label="Delete lead">
             <Trash2 className="h-4 w-4" />

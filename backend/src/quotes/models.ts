@@ -131,6 +131,8 @@ const quoteSchema = new Schema(
     notes: { type: String, default: "" },
     /** WhatsApp lead it was made from */
     leadId: { type: Schema.Types.ObjectId, ref: "Lead", default: null },
+    /** saved customer it was made for (customers/models.ts) */
+    customerId: { type: Schema.Types.ObjectId, ref: "Customer", default: null },
     createdBy: { type: String, default: "" },
     sentAt: { type: Date, default: null },
     invoicedAt: { type: Date, default: null },
