@@ -13,7 +13,7 @@ export interface InstantState {
   url: string;
   lastNotificationAt: string | null;
   notifications: number;
-  signaturesVerified: boolean;
+  needsReconnect: boolean;
 }
 
 /** "Instant on" pill: eBay pushes new buyer messages here the moment they arrive. */
@@ -43,7 +43,6 @@ export function InstantStatus({ storeId, onState }: { storeId: string; onState?:
     const title = [
       "eBay sends new buyer messages here as soon as they arrive.",
       data.lastNotificationAt ? `Last one ${timeAgo(data.lastNotificationAt)} (${data.notifications} so far).` : "No new messages pushed yet.",
-      data.signaturesVerified ? "" : "Tip: add EBAY_DEV_ID on the server to verify eBay's signature.",
     ]
       .filter(Boolean)
       .join(" ");
@@ -52,6 +51,18 @@ export function InstantStatus({ storeId, onState }: { storeId: string; onState?:
         <Zap className="h-3.5 w-3.5 shrink-0" />
         Instant on
         {data.lastNotificationAt && <span className="hidden font-normal text-emerald-700 sm:inline">· last push {timeAgo(data.lastNotificationAt)}</span>}
+      </span>
+    );
+  }
+
+  if (data.needsReconnect) {
+    return (
+      <span
+        title="Instant messages need a new eBay permission. Use Reconnect eBay at the top of this page. Until then, new messages arrive with the regular sync."
+        className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800"
+      >
+        <ZapOff className="h-3.5 w-3.5 shrink-0" />
+        Instant off · reconnect eBay
       </span>
     );
   }

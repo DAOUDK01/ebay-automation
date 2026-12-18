@@ -40,6 +40,11 @@ const notifySchema = new Schema(
     /** what eBay itself reports about the subscription (see checkSubscription) */
     checkedAt: { type: Date, default: null },
     check: { type: Schema.Types.Mixed, default: null },
+    /** new-message alerts of the REST Notification API (see push.ts) */
+    pushEnabledAt: { type: Date, default: null },
+    pushUrl: { type: String, default: "" },
+    pushError: { type: String, default: "" },
+    pushCheckedAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

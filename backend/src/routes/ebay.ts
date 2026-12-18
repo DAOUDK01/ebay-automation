@@ -7,10 +7,12 @@ import { encrypt } from "../lib/crypto";
 import { consentUrl, exchangeCode, seedUserToken, USER_SCOPES } from "../lib/ebay/auth";
 import { TradingClient } from "../lib/ebay/trading";
 import { logger } from "../lib/logger";
+import { SellClient } from "../lib/ebay/sell";
 import { requireAuth, sessionUserId } from "../middleware/auth";
 import { HttpError, parseBody } from "../middleware/error";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../models/Store";
 import { logDropped, makeTrigger, MessageNotify, parseNotification, subscribe, verifyNotification } from "../modules/messages/notifications";
+import { challengeResponse, parsePush, subscribePush, TOPIC, verifyPush } from "../modules/messages/push";
 import { runAccountSync } from "../services/accountSync";
 
 const router = Router();
@@ -23,6 +25,7 @@ export const notificationDeps = {
     const store = (await Store.findById(storeId)) as StoreDocument | null;
     if (store) await runAccountSync(store, ["messages"]);
   }),
+  publicKey: undefined as ((kid: string) => Promise<string>) | undefined,
 };
 
 /** eBay POSTs a SOAP envelope here. Answer 200 at once; the payload is only a hint, never trusted. */
@@ -49,6 +52,52 @@ router.post("/notifications", express.text({ type: () => true, limit: "2mb" }), 
     }
   } catch (e: any) {
     logger.warn(`instant messages: couldn't handle a notification: ${e?.message ?? e}`);
+  }
+});
+
+/** eBay checks that this address is ours before it sends anything (and again when the destination changes). */
+router.get("/message-events", (req, res) => {
+  const code = req.query.challenge_code;
+  if (typeof code !== "string" || !code || code.length > 500) throw new HttpError(400, "challenge_code is missing");
+  res.json({ challengeResponse: challengeResponse(code) });
+});
+
+/** New-message alerts (Notification API). Signed by eBay; still only a hint to sync now. */
+router.post("/message-events", async (req, res) => {
+  let ok: boolean;
+  try {
+    ok = await verifyPush(String(req.headers["x-ebay-signature"] ?? ""), req.body, notificationDeps.publicKey);
+  } catch (e: any) {
+    // couldn't read eBay's key: not an answer about this alert, so let eBay send it again
+    logDropped("signature key unreadable", String(e?.message ?? e).slice(0, 200));
+    return void res.status(503).end();
+  }
+  if (!ok) {
+    logDropped("new-message alert with a bad signature");
+    return void res.status(412).end();
+  }
+  res.status(204).end();
+  try {
+    const n = parsePush(req.body);
+    if (n.topic !== TOPIC || n.fromEbay) return; // eBay's own mails aren't buyer messages
+    const rx = new RegExp(`^${n.recipient.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+    const stores = n.recipient ? await Store.find({ ebayUserId: rx }).select("_id").lean() : [];
+    for (const s of stores) {
+      await MessageNotify.updateOne(
+        { storeId: s._id },
+        { $set: { lastNotificationAt: new Date(), lastEvent: n.topic }, $inc: { notifications: 1 } },
+        { upsert: true },
+      );
+      void notificationDeps.syncNow(String(s._id));
+    }
+    if (!stores.length) {
+      // eBay may send an account id instead of the username: check every account that has alerts on
+      logDropped("new-message alert for an unknown account name, so all accounts with alerts were checked");
+      const all = await MessageNotify.find({ pushEnabledAt: { $ne: null }, pushError: "" }).select("storeId").lean();
+      for (const s of all) void notificationDeps.syncNow(String(s.storeId));
+    }
+  } catch (e: any) {
+    logger.warn(`instant messages: couldn't handle an alert: ${e?.message ?? e}`);
   }
 });
 
@@ -79,6 +128,7 @@ async function connectStore(userId: string, code: string) {
   logger.info(`eBay account ${ebayUserId} connected for user ${userId}`);
   // instant messages: subscribe in the background (never blocks or fails the connection)
   void subscribe(store!._id, new TradingClient(async () => tokens.accessToken, store!.siteId));
+  void subscribePush(store!._id, new SellClient(async () => tokens.accessToken)).catch((e) => logger.warn("instant messages: setup after connecting failed", e));
   return store!;
 }
 

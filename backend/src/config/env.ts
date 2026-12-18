@@ -40,6 +40,8 @@ export const env = {
     ruName: process.env.EBAY_RUNAME || "",
     /** Dev ID (Application Keys page) - lets us verify eBay's notification signatures */
     devId: process.env.EBAY_DEV_ID || "",
+    /** where eBay mails when it can't reach our alerts address; only used if the keyset has none yet */
+    alertEmail: process.env.EBAY_ALERT_EMAIL || "",
     apiBase: ebayEnv === "sandbox" ? "https://api.sandbox.ebay.com" : "https://api.ebay.com",
     authBase: ebayEnv === "sandbox" ? "https://auth.sandbox.ebay.com" : "https://auth.ebay.com",
   },

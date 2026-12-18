@@ -11,7 +11,7 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../src/app";
 import { env } from "../src/config/env";
 import { encrypt } from "../src/lib/crypto";
-import { USER_SCOPES } from "../src/lib/ebay/auth";
+import { LEGACY_SCOPES, USER_SCOPES } from "../src/lib/ebay/auth";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../src/models/Store";
 import {
   buildSubscribeXml,
@@ -339,34 +339,55 @@ test("status API + turn on button", async () => {
   const cookie = reg.headers.get("set-cookie")!.split(";")[0];
   const me = await (await fetch(`${base}/auth/me`, { headers: { cookie } })).json();
   const store = await makeStore(me.user.id ?? me.user._id, "status_seller");
-  const t = fakeTrading();
-  const realTrading = deps.trading;
-  deps.trading = () => t as any;
+  const writes: string[] = [];
+  const fakeRest = (fail = ""): any => {
+    const dest: any[] = [];
+    return {
+      get: async (p: string) => (p.endsWith("/destination") ? { destinations: dest } : p.includes("/topic/") ? { supportedPayloads: [{ deliveryProtocol: "HTTPS", schemaVersion: "1.0" }] } : {}),
+      post: async (p: string, b: any) => {
+        if (fail) throw new Error(fail);
+        writes.push(p.split("/").pop()!);
+        if (p.endsWith("/destination")) dest.push({ destinationId: "d1", ...b });
+      },
+      put: async () => null,
+    };
+  };
+  const real = { ...deps };
+  const rest = fakeRest();
+  deps.sell = deps.app = () => rest;
   const saved = { publicApiUrl: env.publicApiUrl };
   const req = (p: string, method = "GET") => fetch(`${base}/stores/${store._id}/messages${p}`, { method, headers: { cookie } });
   try {
     env.publicApiUrl = "https://api.example.com";
     let s = await (await req("/notifications")).json();
     assert.equal(s.enabled, false);
-    assert.equal(s.url, "https://api.example.com/ebay/notifications");
+    assert.equal(s.url, "https://api.example.com/ebay/message-events");
+    assert.equal(s.needsReconnect, false);
 
     const on = await req("/notifications/enable", "POST");
     assert.equal(on.status, 200);
-    assert.deepEqual(t.calls.map((c) => c.name), ["GetNotificationPreferences", "SetNotificationPreferences"]);
+    assert.deepEqual(writes, ["destination", "subscription"]);
     s = await (await req("/notifications")).json();
     assert.equal(s.enabled, true);
     assert.equal(s.notifications, 0);
 
     // eBay refuses: the error is shown and the button reports it
-    deps.trading = () => fakeTrading("Invalid delivery URL") as any;
+    const broken = fakeRest("Invalid delivery URL");
+    deps.sell = deps.app = () => broken;
     const bad = await req("/notifications/enable", "POST");
     assert.equal(bad.status, 502);
     assert.match((await bad.json()).error, /Invalid delivery URL/);
     s = await (await req("/notifications")).json();
     assert.equal(s.enabled, false);
     assert.match(s.error, /Invalid delivery URL/);
+
+    // connected before the messaging permissions existed
+    await Store.updateOne({ _id: store._id }, { $set: { "auth.scopes": LEGACY_SCOPES } });
+    s = await (await req("/notifications")).json();
+    assert.equal(s.needsReconnect, true);
+    assert.equal((await req("/notifications/enable", "POST")).status, 409);
   } finally {
-    deps.trading = realTrading;
+    Object.assign(deps, real);
     Object.assign(env, saved);
   }
 });

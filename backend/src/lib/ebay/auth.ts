@@ -5,6 +5,10 @@ const SCOPE = (s = "") => `https://api.ebay.com/oauth/api_scope${s ? `/${s}` : "
 /** Scopes accounts connected before full account management were granted. */
 export const LEGACY_SCOPES = [SCOPE(), SCOPE("sell.inventory"), SCOPE("sell.account"), SCOPE("sell.analytics.readonly")];
 
+/** Instant message alerts (modules/messages/push.ts) */
+export const SCOPE_MESSAGE = SCOPE("commerce.message");
+export const SCOPE_NOTIFY = SCOPE("commerce.notification.subscription");
+
 /** Everything the app asks for when an account connects (or reconnects). */
 export const USER_SCOPES = [
   ...LEGACY_SCOPES,
@@ -12,6 +16,8 @@ export const USER_SCOPES = [
   SCOPE("sell.finances"), // payouts, transactions, fees
   SCOPE("sell.marketing"), // promoted listings, markdowns
   SCOPE("commerce.identity.readonly"), // account details
+  SCOPE_MESSAGE,
+  SCOPE_NOTIFY,
 ];
 
 /** Which features need which scope - drives the "reconnect to enable ..." banner. */
@@ -20,6 +26,8 @@ export const SCOPE_FEATURES: Record<string, string> = {
   [SCOPE("sell.finances")]: "Finances & payouts",
   [SCOPE("sell.marketing")]: "Promotions",
   [SCOPE("commerce.identity.readonly")]: "Account details",
+  [SCOPE_MESSAGE]: "Instant messages",
+  [SCOPE_NOTIFY]: "Instant messages",
 };
 
 /** Scopes this app needs that the account hasn't granted yet (empty = all good). */

@@ -17,14 +17,16 @@ import { PostOrderCase } from "../returns/model";
 import { draftReply, type DraftFn, type DraftInput } from "./draft";
 import { Message, ReplyTemplate, threadIdOf, threadKeyFromId } from "./model";
 import { enqueue } from "../../services/jobs";
-import { env } from "../../config/env";
-import { MessageNotify, notificationUrl, subscribe } from "./notifications";
+import { MessageNotify } from "./notifications";
+import { appClient, canPush, pushUrl, subscribePush, type RestApi } from "./push";
 import { repairBodies } from "./sync";
 import { buildMarkReadXml, buildPartnerXml, buildRtqXml } from "./trading";
 
 /** Swappable in tests (fake eBay, fake Claude). */
-export const deps: { trading: (store: StoreDocument) => Pick<TradingClient, "call" | "getItem">; draft: DraftFn } = {
+export const deps: { trading: (store: StoreDocument) => Pick<TradingClient, "call" | "getItem">; draft: DraftFn; sell: (store: StoreDocument) => RestApi; app: () => RestApi } = {
   trading: (store) => clientsFor(store).trading,
+  sell: (store) => clientsFor(store).sell,
+  app: appClient,
   draft: draftReply,
 };
 
@@ -314,13 +316,14 @@ router.get("/notifications", async (req, res) => {
   const store = await loadStore(req);
   const st = await MessageNotify.findOne({ storeId: store._id }).lean();
   res.json({
-    enabled: Boolean(st?.enabledAt && !st.error),
-    enabledAt: st?.enabledAt ?? null,
-    error: st?.error ?? "",
-    url: notificationUrl(),
+    enabled: Boolean(st?.pushEnabledAt && !st.pushError && canPush(store.auth?.scopes)),
+    /** the account was connected before the app asked for the messaging permissions */
+    needsReconnect: !canPush(store.auth?.scopes),
+    enabledAt: st?.pushEnabledAt ?? null,
+    error: st?.pushError ?? "",
+    url: pushUrl(),
     lastNotificationAt: st?.lastNotificationAt ?? null,
     notifications: st?.notifications ?? 0,
-    signaturesVerified: Boolean(env.ebay.devId),
     checkedAt: st?.checkedAt ?? null,
     check: st?.check ?? null,
   });
@@ -329,7 +332,8 @@ router.get("/notifications", async (req, res) => {
 /** Subscribe (again) now - e.g. after reconnecting or if eBay reported an error. */
 router.post("/notifications/enable", async (req, res) => {
   const store = await loadStore(req);
-  const r = await subscribe(store._id, deps.trading(store));
+  if (!canPush(store.auth?.scopes)) throw new HttpError(409, "Reconnect this eBay account first: instant messages need a new eBay permission");
+  const r = await subscribePush(store._id, deps.sell(store), deps.app());
   if (!r.ok) throw new HttpError(502, r.error);
   res.json({ ok: true });
 });
