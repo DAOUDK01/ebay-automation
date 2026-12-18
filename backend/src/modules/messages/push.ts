@@ -146,47 +146,65 @@ export async function ensurePush(store: { _id: Types.ObjectId; auth?: { scopes?:
 
 const KEY_TTL_MS = 3600_000;
 const MAX_KEY_READS_PER_MIN = 10;
-const keys = new Map<string, { pem: string; at: number }>();
+export interface PublicKey {
+  pem: string;
+  /** "sha1" unless eBay says otherwise */
+  digest: string;
+}
+const keys = new Map<string, PublicKey & { at: number }>();
 let keyReads: number[] = [];
 
 /** eBay's public key `kid` (cached an hour). Reads are capped: anyone can post made-up key ids to the address. */
-export async function publicKey(kid: string, app: RestApi = appClient(), now = Date.now()): Promise<string> {
+export async function publicKey(kid: string, app: RestApi = appClient(), now = Date.now()): Promise<PublicKey> {
   const c = keys.get(kid);
-  if (c && now - c.at < KEY_TTL_MS) return c.pem;
+  if (c && now - c.at < KEY_TTL_MS) return c;
   keyReads = keyReads.filter((t) => now - t < 60_000);
   if (keyReads.length >= MAX_KEY_READS_PER_MIN) throw new Error("too many unknown signature keys");
   keyReads.push(now);
   const r: any = await app.get(`${API}/public_key/${encodeURIComponent(kid)}`);
   const raw = String(r?.key ?? "").replace(/-----(BEGIN|END) PUBLIC KEY-----/g, "").replace(/\s+/g, "");
   if (!raw) throw new Error("eBay returned no public key");
-  const pem = `-----BEGIN PUBLIC KEY-----\n${raw.match(/.{1,64}/g)!.join("\n")}\n-----END PUBLIC KEY-----\n`;
+  const digest = String(r?.digest ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const key = {
+    pem: `-----BEGIN PUBLIC KEY-----\n${raw.match(/.{1,64}/g)!.join("\n")}\n-----END PUBLIC KEY-----\n`,
+    digest: ["sha256", "sha384", "sha512"].includes(digest) ? digest : "sha1",
+  };
   if (keys.size > 50) keys.clear();
-  keys.set(kid, { pem, at: now });
-  return pem;
+  keys.set(kid, { ...key, at: now });
+  return key;
 }
 
 /**
- * X-EBAY-SIGNATURE = base64 of { kid, signature }; signed (ECDSA, SHA-1) is the JSON body as eBay's own SDK
- * rebuilds it. false = not eBay's; throws when the key couldn't be read (then eBay should try again).
+ * Is this alert signed by eBay? "" = yes, otherwise why not (safe to log: no message content).
+ * X-EBAY-SIGNATURE = base64 of { kid, signature }. Signed is the JSON body: checked as the exact bytes received,
+ * then as eBay's own SDK rebuilds it (parsed + stringified; differs when eBay escapes characters, e.g. \u00e4).
+ * Throws when the key couldn't be read (then eBay should try again).
  */
-export async function verifyPush(header: string, body: unknown, getKey: (kid: string) => Promise<string> = publicKey): Promise<boolean> {
+export async function pushProblem(header: string, raw: Buffer | undefined, body: unknown, getKey: (kid: string) => Promise<PublicKey> = publicKey): Promise<string> {
+  if (!header) return "no signature header";
   let sig: { kid?: unknown; signature?: unknown };
   try {
     sig = JSON.parse(Buffer.from(header, "base64").toString("utf8"));
   } catch {
-    return false;
+    return "signature header unreadable";
   }
-  if (typeof sig?.kid !== "string" || !/^[\w-]{1,100}$/.test(sig.kid) || typeof sig.signature !== "string") return false;
-  const key = await getKey(sig.kid).catch((e) => {
-    if (e?.status === 404) return ""; // no such key at eBay
-    throw e;
-  });
-  if (!key) return false;
+  if (typeof sig?.kid !== "string" || !/^[\w-]{1,100}$/.test(sig.kid) || typeof sig.signature !== "string") return "signature header incomplete";
+  let key: PublicKey;
   try {
-    return createVerify("sha1").update(JSON.stringify(body)).verify(key, sig.signature, "base64");
-  } catch {
-    return false;
+    key = await getKey(sig.kid);
+  } catch (e: any) {
+    if (e?.status === 404) return "eBay doesn't know its key";
+    throw e;
   }
+  const rebuilt = Buffer.from(JSON.stringify(body) ?? "");
+  const signature = sig.signature;
+  const signed = (data: Buffer) => createVerify(key.digest).update(data).verify(key.pem, signature, "base64");
+  try {
+    if ((raw && signed(raw)) || signed(rebuilt)) return "";
+  } catch (e: any) {
+    return `signature couldn't be checked: ${String(e?.message ?? e).slice(0, 100)}`;
+  }
+  return `signature doesn't match (${key.digest}, ${raw?.length ?? 0} bytes received, ${rebuilt.length} rebuilt, ${raw?.equals(rebuilt) ? "same" : "different"})`;
 }
 
 export interface PushEvent {

@@ -12,7 +12,7 @@ import { requireAuth, sessionUserId } from "../middleware/auth";
 import { HttpError, parseBody } from "../middleware/error";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../models/Store";
 import { logDropped, makeTrigger, MessageNotify, parseNotification, subscribe, verifyNotification } from "../modules/messages/notifications";
-import { challengeResponse, parsePush, subscribePush, TOPIC, verifyPush } from "../modules/messages/push";
+import { challengeResponse, parsePush, subscribePush, TOPIC, type PublicKey, pushProblem } from "../modules/messages/push";
 import { runAccountSync } from "../services/accountSync";
 
 const router = Router();
@@ -25,7 +25,7 @@ export const notificationDeps = {
     const store = (await Store.findById(storeId)) as StoreDocument | null;
     if (store) await runAccountSync(store, ["messages"]);
   }),
-  publicKey: undefined as ((kid: string) => Promise<string>) | undefined,
+  publicKey: undefined as ((kid: string) => Promise<PublicKey>) | undefined,
 };
 
 /** eBay POSTs a SOAP envelope here. Answer 200 at once; the payload is only a hint, never trusted. */
@@ -64,16 +64,16 @@ router.get("/message-events", (req, res) => {
 
 /** New-message alerts (Notification API). Signed by eBay; still only a hint to sync now. */
 router.post("/message-events", async (req, res) => {
-  let ok: boolean;
+  let problem: string;
   try {
-    ok = await verifyPush(String(req.headers["x-ebay-signature"] ?? ""), req.body, notificationDeps.publicKey);
+    problem = await pushProblem(String(req.headers["x-ebay-signature"] ?? ""), (req as any).rawBody, req.body, notificationDeps.publicKey);
   } catch (e: any) {
     // couldn't read eBay's key: not an answer about this alert, so let eBay send it again
     logDropped("signature key unreadable", String(e?.message ?? e).slice(0, 200));
     return void res.status(503).end();
   }
-  if (!ok) {
-    logDropped("new-message alert with a bad signature");
+  if (problem) {
+    logDropped("new-message alert with a bad signature", problem);
     return void res.status(412).end();
   }
   res.status(204).end();

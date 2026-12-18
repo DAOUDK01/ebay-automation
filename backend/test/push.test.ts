@@ -16,7 +16,7 @@ import { LEGACY_SCOPES, USER_SCOPES } from "../src/lib/ebay/auth";
 import { EbayApiError } from "../src/lib/ebay/sell";
 import { DEFAULT_SETTINGS, Store } from "../src/models/Store";
 import { MessageNotify } from "../src/modules/messages/notifications";
-import { ensurePush, publicKey, pushUrl, subscribePush, verificationToken, verifyPush } from "../src/modules/messages/push";
+import { ensurePush, publicKey, pushUrl, subscribePush, verificationToken, pushProblem } from "../src/modules/messages/push";
 import { notificationDeps } from "../src/routes/ebay";
 
 let mongo: MongoMemoryServer;
@@ -152,7 +152,7 @@ test("ensurePush: waits for the new permissions, then once a day / restart / add
 const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const PEM = pair.publicKey.export({ type: "spki", format: "pem" }).toString();
 const sign = (body: unknown, kid = "key-1") =>
-  Buffer.from(JSON.stringify({ alg: "ecdsa", kid, digest: "SHA1", signature: createSign("sha1").update(JSON.stringify(body)).sign(pair.privateKey, "base64") })).toString("base64");
+  Buffer.from(JSON.stringify({ alg: "ecdsa", kid, digest: "SHA1", signature: createSign("sha1").update(typeof body === "string" ? body : JSON.stringify(body)).sign(pair.privateKey, "base64") })).toString("base64");
 const alert = (data: object) => ({
   metadata: { topic: "NEW_MESSAGE", schemaVersion: "1.0", deprecated: false },
   notification: { notificationId: "n-1", eventDate: "2026-12-18T10:00:00.000Z", publishDate: "2026-12-18T10:00:01.000Z", publishAttemptCount: 1, data: { messageId: "1", conversationType: "FROM_MEMBERS", messageBody: "Passt das? ä/é", senderUsername: "buyer", ...data } },
@@ -165,6 +165,7 @@ test("signature: eBay's one-line key works, forged/garbage fail, key reads are c
   const app: any = { get: async () => (reads++, { key: PEM.replace(/\n/g, "") }) };
   const now = Date.now();
   const get = (kid: string) => publicKey(kid, app, now);
+  const verifyPush = async (h: string, b: unknown, k: (kid: string) => Promise<any>) => !(await pushProblem(h, undefined, b, k));
   assert.equal(await verifyPush(sign(body), body, get), true);
   assert.equal(await verifyPush(sign(body), body, get), true);
   assert.equal(reads, 1);
@@ -172,8 +173,37 @@ test("signature: eBay's one-line key works, forged/garbage fail, key reads are c
   for (const h of ["", "not base64 json", Buffer.from("null").toString("base64"), sign(body, "../config")]) assert.equal(await verifyPush(h, body, get), false);
   assert.equal(await verifyPush(sign(body, "gone"), body, async () => { throw new EbayApiError("x", 404, null); }), false);
   await assert.rejects(verifyPush(sign(body, "k"), body, async () => { throw new Error("eBay down"); }));
+  // eBay escapes characters that JSON.stringify writes plainly: only the received bytes match then
+  const raw = JSON.stringify(body).replace("ä", "\\u00e4").replace("ä/", "ä\\/");
+  assert.notEqual(raw, JSON.stringify(JSON.parse(raw)));
+  assert.equal(await pushProblem(sign(raw), Buffer.from(raw), JSON.parse(raw), get), "");
+  const why = await pushProblem(sign(raw), Buffer.from(raw + " "), JSON.parse(raw), get);
+  assert.match(why, /doesn't match \(sha1, \d+ bytes received, \d+ rebuilt, different\)/);
+  assert.doesNotMatch(why, /Passt/);
   for (let i = 0; i < 9; i++) await publicKey(`made-up-${i}`, app, now);
   await assert.rejects(publicKey("made-up-10", app, now), /too many/);
+});
+
+test("signature: eBay's own published sample (event-notification-nodejs-sdk, test/test.json)", async () => {
+  const header =
+    "eyJhbGciOiJlY2RzYSIsImtpZCI6Ijk5MzYyNjFhLTdkN2ItNDYyMS1hMGYxLTk2Y2NiNDI4YWY0OSIsInNpZ25hdHVyZSI6Ik1FWUNJUUNmeGZJV3V4bVdjSUJRSjljNS9YN2lHREpxczJSQ0dzQkVhQWppbnlycmZBSWhBSVY2d0djVGlCdVY1S0pVaWYyaG9reXJMK1E5c3NIa2FkK214Mm5FRTI1dyIsImRpZ2VzdCI6IlNIQTEifQ==";
+  const body = {
+    metadata: { topic: "MARKETPLACE_ACCOUNT_DELETION", schemaVersion: "1.0", deprecated: false },
+    notification: {
+      notificationId: "49feeaeb-4982-42d9-a377-9645b8479411_33f7e043-fed8-442b-9d44-791923bd9a6d",
+      eventDate: "2021-03-19T20:43:59.462Z",
+      publishDate: "2021-03-19T20:43:59.679Z",
+      publishAttemptCount: 1,
+      data: { username: "test_user", userId: "ma8vp1jySJC", eiasToken: "nY+sHZ2PrBmdj6wVnY+sEZ2PrA2dj6wJnY+gAZGEpwmdj6x9nY+seQ==" },
+    },
+  };
+  const app: any = {
+    get: async () => ({ key: "-----BEGIN PUBLIC KEY-----MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZhhxXKtR+TOvtDbgTPCkSof02qgBB7IsYOyf76ilExJ/upAa/vKIKheOoCyOpcLmi4t0b4uepb7LLjmMr90FUg==-----END PUBLIC KEY-----", algorithm: "ECDSA", digest: "SHA1" }),
+  };
+  const get = (kid: string) => publicKey(kid, app, Date.now() + 120_000);
+  assert.equal(await pushProblem(header, undefined, body, get), "");
+  body.notification.publishAttemptCount = 2;
+  assert.match(await pushProblem(header, undefined, body, get), /doesn't match/);
 });
 
 test("webhook: a signed alert syncs the right account; forged, eBay's own and unreadable ones don't", async () => {
@@ -184,9 +214,9 @@ test("webhook: a signed alert syncs the right account; forged, eBay's own and un
   const synced: string[] = [];
   const real = { ...notificationDeps };
   notificationDeps.syncNow = async (id: string) => void synced.push(id);
-  notificationDeps.publicKey = async () => PEM;
+  notificationDeps.publicKey = async () => ({ pem: PEM, digest: "sha1" });
   const post = (body: unknown, signature = sign(body)) =>
-    fetch(`${base}/ebay/message-events`, { method: "POST", headers: { "Content-Type": "application/json", "X-EBAY-SIGNATURE": signature }, body: JSON.stringify(body) });
+    fetch(`${base}/ebay/message-events`, { method: "POST", headers: { "Content-Type": "application/json", "X-EBAY-SIGNATURE": signature }, body: typeof body === "string" ? body : JSON.stringify(body) });
   const settle = () => new Promise((r) => setTimeout(r, 150));
   try {
     assert.equal((await post(alert({ recipientUsername: "hook_seller" }))).status, 204);
@@ -194,6 +224,11 @@ test("webhook: a signed alert syncs the right account; forged, eBay's own and un
     assert.deepEqual(synced, [String(store._id)]);
     assert.equal((await MessageNotify.findOne({ storeId: store._id }).lean())?.notifications, 1);
 
+    // as eBay may really send it: escaped characters and spaces, signed as sent
+    const raw = JSON.stringify(alert({ recipientUsername: "hook_seller" }), null, 1).replace("ä", "\\u00e4");
+    assert.equal((await post(raw)).status, 204);
+
+    await settle();
     synced.length = 0;
     assert.equal((await post(alert({ recipientUsername: "hook_seller" }), "forged")).status, 412);
     assert.equal((await post(alert({ recipientUsername: "hook_seller", conversationType: "FROM_EBAY" }))).status, 204);
