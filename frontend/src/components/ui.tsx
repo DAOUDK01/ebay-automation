@@ -413,7 +413,7 @@ export function TabLink({ href, active, children }: { href: string; active: bool
 
 /** Horizontal tab bar wrapper for TabLink children (scrolls on small screens). */
 export function Tabs({ children, className }: { children: ReactNode; className?: string }) {
-  return <nav className={cx("-mx-1 mb-5 flex overflow-x-auto border-b border-slate-200 px-1", className)}>{children}</nav>;
+  return <nav className={cx("-mx-1 mb-5 flex overflow-x-auto overflow-y-hidden border-b border-slate-200 px-1", className)}>{children}</nav>;
 }
 
 /**

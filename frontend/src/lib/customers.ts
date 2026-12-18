@@ -1,5 +1,6 @@
 /** Customers (potential and existing buyers): types and labels shared by the Customers pages. */
 import type { Availability, LeadStatus } from "./leads";
+import { fmt } from "./quotes";
 
 type Color = "gray" | "blue" | "indigo" | "yellow" | "green" | "red";
 interface Option<K extends string = string> {
@@ -7,13 +8,14 @@ interface Option<K extends string = string> {
   label: string;
 }
 
-export type Stage = "new" | "contacted" | "interested" | "quoted" | "customer" | "lost";
+export type Stage = "new" | "contacted" | "interested" | "quoted" | "closing" | "customer" | "lost";
 export const STAGES: (Option<Stage> & { color: Color })[] = [
   { key: "new", label: "New", color: "gray" },
   { key: "contacted", label: "Contacted", color: "blue" },
   { key: "interested", label: "Interested", color: "indigo" },
   { key: "quoted", label: "Quoted", color: "yellow" },
-  { key: "customer", label: "Customer", color: "green" },
+  { key: "closing", label: "Close to win", color: "green" },
+  { key: "customer", label: "Won", color: "green" },
   { key: "lost", label: "Lost", color: "red" },
 ];
 export const stageOf = (s: string) => STAGES.find((x) => x.key === s) ?? STAGES[0];
@@ -43,7 +45,7 @@ export const INTERESTS: (Option & { color: Color })[] = [
   { key: "warm", label: "Warm", color: "yellow" },
   { key: "cold", label: "Cold", color: "blue" },
 ];
-export const ACTIVITIES: Option<Activity["type"]>[] = [
+export const ACTIVITIES: Option<LogType>[] = [
   { key: "call", label: "Call" },
   { key: "whatsapp", label: "WhatsApp" },
   { key: "visit", label: "Visit" },
@@ -62,9 +64,13 @@ export interface CustomerCar {
 export const emptyCar = (): CustomerCar => ({ make: "", model: "", year: "", vin: "", notes: "" });
 export const carText = (v: CustomerCar) => [v.year, v.make, v.model].filter(Boolean).join(" ") || v.vin;
 
+export type LogType = "note" | "call" | "whatsapp" | "visit" | "email";
 export interface Activity {
   id: string;
-  type: "note" | "call" | "whatsapp" | "visit" | "email";
+  /** "stage" = moved from one stage to another */
+  type: LogType | "stage";
+  from: string;
+  to: string;
   text: string;
   by: string;
   at: string;
@@ -86,6 +92,9 @@ export interface CustomerFields {
   source: string;
   stage: Stage;
   lostReason: string;
+  /** AED; 0 = their newest quotation counts */
+  dealValue: number;
+  closeOn: string;
   interest: string;
   lookingFor: string;
   vehicles: CustomerCar[];
@@ -127,9 +136,55 @@ export interface CustomerPage {
   today: string;
 }
 
+export type Money = Record<string, number>;
+export const moneyText = (m: Money) => Object.entries(m).map(([cur, n]) => fmt(n, cur)).join(" + ");
+
+export interface Agent {
+  /** "" = not assigned */
+  name: string;
+  open: number;
+  quoted: number;
+  closing: number;
+  closingValue: Money;
+  overdue: number;
+  contacts: number;
+  added: number;
+  toClosing: number;
+  won: number;
+  wonValue: Money;
+  lost: number;
+}
+export interface Deal {
+  id: string;
+  name: string;
+  phone: string;
+  stage: Stage;
+  interest: string;
+  assignee: string;
+  lookingFor: string;
+  vehicle: string;
+  value: { amount: number; currency: string } | null;
+  closeOn: string;
+  followUpOn: string;
+  followUpNote: string;
+  lastContactAt: string | null;
+  stageAt: string;
+}
+/** the team's day */
+export interface TeamReport {
+  day: string;
+  today: string;
+  team: string[];
+  totals: { closing: number; closingValue: Money; quoted: number; open: number; overdue: number; contacts: number; won: number; wonValue: Money; lost: number };
+  agents: Agent[];
+  deals: Deal[];
+  events: (Activity & { customerId: string; name: string })[];
+  unassigned: { count: number; leads: { id: string; name: string; vehicle: string; availability: Availability; request: string; at: string }[] };
+}
+
 export const emptyCustomer = (): CustomerFields => ({
   name: "", company: "", type: "individual", phone: "", otherPhone: "", email: "", language: "", country: "United Arab Emirates", city: "", address: "", trn: "",
-  source: "whatsapp", stage: "new", lostReason: "", interest: "warm", lookingFor: "", vehicles: [], tags: [], assignee: "", followUpOn: "", followUpNote: "", notes: "",
+  source: "whatsapp", stage: "new", lostReason: "", dealValue: 0, closeOn: "", interest: "warm", lookingFor: "", vehicles: [], tags: [], assignee: "", followUpOn: "", followUpNote: "", notes: "",
 });
 
 export const fieldsOf = (c: Customer): CustomerFields =>

@@ -5,8 +5,10 @@
  */
 import { Schema, model } from "mongoose";
 
-export const STAGES = ["new", "contacted", "interested", "quoted", "customer", "lost"] as const;
+/** "closing" = close to winning; "customer" = won */
+export const STAGES = ["new", "contacted", "interested", "quoted", "closing", "customer", "lost"] as const;
 export type Stage = (typeof STAGES)[number];
+export const isFinal = (stage: string) => stage === "customer" || stage === "lost";
 export const CUSTOMER_TYPES = ["individual", "workshop", "dealer", "exporter", "fleet", "insurance", "other"] as const;
 export const SOURCES = ["whatsapp", "phone", "walk_in", "referral", "social", "website", "ebay", "marketplace", "other"] as const;
 export const INTERESTS = ["hot", "warm", "cold"] as const;
@@ -24,8 +26,12 @@ const vehicleSchema = new Schema(
 );
 
 const activitySchema = new Schema({
-  type: { type: String, enum: ACTIVITY_TYPES, default: "note" },
+  /** "stage" = moved from one stage to another (written by the app) */
+  type: { type: String, enum: [...ACTIVITY_TYPES, "stage"], default: "note" },
+  from: { type: String },
+  to: { type: String },
   text: { type: String, default: "" },
+  /** the agent it counts for */
   by: { type: String, default: "" },
   at: { type: Date, default: Date.now },
 });
@@ -49,7 +55,15 @@ const customerSchema = new Schema(
     trn: { type: String, default: "" },
     source: { type: String, enum: SOURCES, default: "whatsapp" },
     stage: { type: String, enum: STAGES, default: "new" },
+    /** in this stage since */
+    stageAt: { type: Date, default: Date.now },
     lostReason: { type: String, default: "" },
+    /** what the deal is worth in AED (0 = use their newest quotation) */
+    dealValue: { type: Number, default: 0 },
+    /** the day it should close, "2026-12-20" ("" = not known) */
+    closeOn: { type: String, default: "" },
+    /** the WhatsApp lead being worked on */
+    leadId: { type: Schema.Types.ObjectId, ref: "Lead", default: null },
     interest: { type: String, enum: INTERESTS, default: "warm" },
     /** the parts they want or usually buy */
     lookingFor: { type: String, default: "" },
@@ -68,5 +82,7 @@ const customerSchema = new Schema(
 );
 customerSchema.index({ userId: 1, updatedAt: -1 });
 customerSchema.index({ userId: 1, followUpOn: 1 });
+customerSchema.index({ userId: 1, "activities.at": 1 });
+customerSchema.index({ userId: 1, leadId: 1 });
 customerSchema.index({ userId: 1, phoneKey: 1 }, { unique: true, partialFilterExpression: { phoneKey: { $gt: "" } } });
 export const Customer = model("Customer", customerSchema);

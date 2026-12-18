@@ -151,6 +151,10 @@ export function CustomerForm({
           {select("interest", "Interest", INTERESTS)}
           {select("source", "How they found us", SOURCES)}
           {select("assignee", "Assigned to", [{ key: "", label: "Nobody" }, ...team.map((t) => ({ key: t, label: t }))])}
+          <Field label="Deal value (AED)">
+            <input className="input" type="number" min={0} step="any" placeholder="uses their quotation" value={f.dealValue || ""} onChange={(e) => set({ dealValue: Math.max(0, Number(e.target.value) || 0) })} />
+          </Field>
+          {input("closeOn", "Expected to close on", { type: "date" })}
           {input("followUpOn", "Follow up on", { type: "date" })}
           {input("followUpNote", "Follow-up reminder", { placeholder: "e.g. send the price", maxLength: 300 })}
           {f.stage === "lost" && input("lostReason", "Why lost", { placeholder: "e.g. price too high", maxLength: 300 }, "sm:col-span-2 lg:col-span-3")}

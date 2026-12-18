@@ -6,8 +6,9 @@ import { Lead } from "../leads/models";
 import { HttpError, parseBody } from "../middleware/error";
 import { User } from "../models/User";
 import { Quote } from "../quotes/models";
-import { phoneKey, phoneRegex, today } from "./link";
-import { ACTIVITY_TYPES, Customer, CUSTOMER_TYPES, INTERESTS, SOURCES, STAGES } from "./models";
+import { customerFromLead, moveStage, phoneKey, phoneRegex, saveUnique, today, who } from "./link";
+import { ACTIVITY_TYPES, Customer, CUSTOMER_TYPES, INTERESTS, isFinal, SOURCES, STAGES } from "./models";
+import { teamReport } from "./report";
 
 const uid = (req: Request) => new Types.ObjectId(req.userId!);
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -35,6 +36,8 @@ const body = z
     source: z.enum(SOURCES),
     stage: z.enum(STAGES),
     lostReason: text(300),
+    dealValue: z.coerce.number().min(0).max(100_000_000),
+    closeOn: day,
     interest: z.enum(INTERESTS),
     lookingFor: text(1000),
     vehicles: z
@@ -65,7 +68,10 @@ const publicCustomer = (c: any) => ({
   trn: c.trn,
   source: c.source,
   stage: c.stage,
+  stageAt: c.stageAt ?? c.createdAt,
   lostReason: c.lostReason,
+  dealValue: c.dealValue ?? 0,
+  closeOn: c.closeOn ?? "",
   interest: c.interest,
   lookingFor: c.lookingFor,
   vehicles: c.vehicles ?? [],
@@ -76,38 +82,17 @@ const publicCustomer = (c: any) => ({
   notes: c.notes,
   activities: [...(c.activities ?? [])]
     .sort((a: any, b: any) => +new Date(b.at) - +new Date(a.at))
-    .map((a: any) => ({ id: String(a._id), type: a.type, text: a.text, by: a.by, at: a.at })),
+    .map((a: any) => ({ id: String(a._id), type: a.type, text: a.text, from: a.from ?? "", to: a.to ?? "", by: a.by, at: a.at })),
   lastContactAt: c.lastContactAt,
   createdBy: c.createdBy,
   createdAt: c.createdAt,
   updatedAt: c.updatedAt,
 });
 
-const who = (c: any) => c.name || c.company || c.phone || "a customer";
-
-/** save, turning a second customer with the same number into a clear message */
-async function saveUnique(c: any) {
-  const clash = async () => {
-    if (!c.phoneKey) return;
-    const other: any = await Customer.findOne({ userId: c.userId, phoneKey: c.phoneKey, _id: { $ne: c._id } }).select("name company phone").lean();
-    if (other) throw new HttpError(409, `This phone number is already saved for ${who(other)}`);
-  };
-  await clash();
-  try {
-    await c.save();
-  } catch (e: any) {
-    if (e?.code === 11000) await clash(); // saved twice at the same moment
-    throw e;
-  }
-}
-
 const myName = async (req: Request) => {
   const me: any = await User.findById(uid(req)).select("email name").lean();
   return me?.name || me?.email || "";
 };
-
-/** the same car twice is kept once (by VIN, else year + make + model) */
-const carKey = (v: any) => (v.vin ? `vin:${v.vin}` : [v.year, v.make, v.model].join("|")).toLowerCase();
 
 function listFilter(req: Request) {
   const filter: Record<string, any> = { userId: uid(req) };
@@ -161,6 +146,8 @@ const CSV: [string, (c: any) => unknown][] = [
   ["Source", (c) => c.source],
   ["Stage", (c) => c.stage],
   ["Interest", (c) => c.interest],
+  ["Deal value (AED)", (c) => c.dealValue || ""],
+  ["Expected to close", (c) => c.closeOn],
   ["Looking for", (c) => c.lookingFor],
   ["Vehicles", (c) => (c.vehicles ?? []).map((v: any) => [v.year, v.make, v.model, v.vin].filter(Boolean).join(" ")).join("; ")],
   ["Tags", (c) => (c.tags ?? []).join("; ")],
@@ -198,6 +185,13 @@ export function customersRouter() {
     res.send(`\ufeff${lines.join("\r\n")}`); // BOM: Excel reads Arabic names correctly
   });
 
+  /** the team's day: deals close to winning, what each agent did, leads nobody has */
+  r.get("/report", async (req, res) => {
+    const d = String(req.query.day ?? "");
+    const valid = /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+    res.json(await teamReport(uid(req), valid ? d : today()));
+  });
+
   /** is this number saved already? */
   r.get("/lookup", async (req, res) => {
     const key = phoneKey(String(req.query.phone ?? ""));
@@ -206,9 +200,11 @@ export function customersRouter() {
   });
 
   r.post("/", async (req, res) => {
-    const b = parseBody(body, req.body ?? {});
+    const { stage, ...b } = parseBody(body, req.body ?? {});
     if (!b.name && !b.phone && !b.company) throw new HttpError(400, "Enter at least a name, a company or a phone number");
     const c = new Customer({ ...b, userId: uid(req), phoneKey: phoneKey(b.phone ?? ""), createdBy: await myName(req) });
+    if (stage) moveStage(c, stage, c.assignee);
+    if (stage === "lost") c.lostReason = b.lostReason ?? "";
     await saveUnique(c);
     res.status(201).json({ customer: publicCustomer(c) });
   });
@@ -216,30 +212,24 @@ export function customersRouter() {
   /** save a WhatsApp lead's customer: a new record, or its car and request added to the one with that number */
   r.post("/from-lead", async (req, res) => {
     const { leadId } = parseBody(z.object({ leadId: z.string() }), req.body);
-    const userId = uid(req);
-    const lead: any = await Lead.findOne({ _id: oid(leadId, "Lead"), userId }).lean();
+    const lead = await Lead.findOne({ _id: oid(leadId, "Lead"), userId: uid(req) }).lean();
     if (!lead) throw new HttpError(404, "Lead not found");
-    const key = phoneKey(lead.waId ?? "");
-    const car = { make: lead.car?.make ?? "", model: lead.car?.model ?? "", year: lead.car?.year ?? "", vin: lead.car?.vin ?? "", notes: "" };
-    const wants = [lead.partDescription, (lead.partNumbers ?? []).join(", ")].filter(Boolean).join(" - ");
-    const found = key ? await Customer.findOne({ userId, phoneKey: key }) : null;
-    const c: any =
-      found ??
-      new Customer({
-        userId,
-        name: lead.name || (key ? "" : "Customer"),
-        phone: key ? `+${key}` : "",
-        phoneKey: key,
-        assignee: lead.assignee ?? "",
-        createdBy: await myName(req),
-        source: lead.source === "manual" ? "other" : "whatsapp",
-        stage: lead.status === "won" ? "customer" : lead.status === "quoted" ? "quoted" : "new",
-        lastContactAt: lead.lastMessageAt ?? null,
-      });
-    if ((car.make || car.model || car.vin) && !c.vehicles.some((v: any) => carKey(v) === carKey(car))) c.vehicles.push(car);
-    if (wants && !c.lookingFor.toLowerCase().includes(wants.toLowerCase())) c.lookingFor = [c.lookingFor, wants].filter(Boolean).join("\n").slice(0, 1000);
-    await saveUnique(c);
-    res.status(found ? 200 : 201).json({ customer: publicCustomer(c), created: !found });
+    const { customer, created } = await customerFromLead(lead, { createdBy: await myName(req) });
+    res.status(created ? 201 : 200).json({ customer: publicCustomer(customer), created });
+  });
+
+  /** hand WhatsApp leads to an agent: they join the agent's customers */
+  r.post("/assign-leads", async (req, res) => {
+    const b = parseBody(z.object({ leadIds: z.array(z.string()).min(1).max(100), assignee: text(60).min(1, "choose an agent") }), req.body);
+    const userId = uid(req);
+    const leads = await Lead.find({ _id: { $in: b.leadIds.map((x) => oid(x, "Lead")) }, userId });
+    const createdBy = await myName(req);
+    for (const lead of leads) {
+      lead.assignee = b.assignee;
+      await lead.save();
+      await customerFromLead(lead.toObject(), { createdBy }); // one after another: two leads may be the same person
+    }
+    res.json({ assigned: leads.length });
   });
 
   const customerOf = async (req: Request) => {
@@ -291,12 +281,18 @@ export function customersRouter() {
 
   r.patch("/:id", async (req, res) => {
     const c = await customerOf(req);
-    const b = parseBody(body, req.body);
+    const { stage, ...b } = parseBody(body, req.body);
     c.set(b);
     if (b.phone !== undefined) c.phoneKey = phoneKey(b.phone);
+    if (stage) moveStage(c, stage, c.assignee);
     if (c.stage !== "lost") c.lostReason = "";
     if (!c.name && !c.phone && !c.company) throw new HttpError(400, "Keep at least a name, a company or a phone number");
     await saveUnique(c);
+    // the lead they came from follows: its agent, and won / lost
+    if (c.leadId && (b.assignee !== undefined || (stage && isFinal(stage)))) {
+      const set = { ...(b.assignee !== undefined ? { assignee: c.assignee } : {}), ...(stage && isFinal(stage) ? { status: stage === "lost" ? "lost" : "won" } : {}) };
+      await Lead.updateOne({ _id: c.leadId, userId: uid(req) }, { $set: set });
+    }
     res.json({ customer: publicCustomer(c) });
   });
 
@@ -312,16 +308,20 @@ export function customersRouter() {
     const set: Record<string, unknown> = {};
     if (b.type !== "note") {
       set.lastContactAt = at;
-      if (c.stage === "new") set.stage = "contacted";
+      if (c.stage === "new") Object.assign(set, { stage: "contacted", stageAt: at });
     }
     if (b.followUpOn !== undefined) {
       set.followUpOn = b.followUpOn;
       set.followUpNote = b.followUpOn ? (b.followUpNote ?? "") : "";
     }
+    // counted for the agent who looks after them unless somebody else is named
+    const by = b.by || c.assignee || (await myName(req));
+    const entries: object[] = [{ type: b.type, text: b.text, by, at }];
+    if (set.stage) entries.push({ type: "stage", from: c.stage, to: set.stage, by, at });
     // $push: two people logging at once both keep their entry
     const saved = await Customer.findOneAndUpdate(
       { _id: c._id, userId: uid(req) },
-      { $push: { activities: { type: b.type, text: b.text, by: b.by || (await myName(req)), at } }, $set: set },
+      { $push: { activities: { $each: entries } }, $set: set },
       { returnDocument: "after" },
     ).lean();
     if (!saved) throw new HttpError(404, "Customer not found");
@@ -331,7 +331,7 @@ export function customersRouter() {
   r.delete("/:id/activities/:activityId", async (req, res) => {
     const saved = await Customer.findOneAndUpdate(
       { _id: oid(req.params.id), userId: uid(req) },
-      { $pull: { activities: { _id: oid(req.params.activityId, "Log entry") } } },
+      { $pull: { activities: { _id: oid(req.params.activityId, "Log entry"), type: { $ne: "stage" } } } },
       { returnDocument: "after" },
     ).lean();
     if (!saved) throw new HttpError(404, "Customer not found");

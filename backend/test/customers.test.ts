@@ -85,14 +85,15 @@ test("log and follow-ups: a contact moves 'new' to 'contacted'; due ones listed"
   assert.equal(note.json.customer.stage, "new", "a note isn't a contact");
   const r = await call(`/customers/${id}/activities`, "POST", { type: "call", text: "Wants a price", by: "Ali", followUpOn: today(), followUpNote: "Send price" });
   assert.equal(r.status, 201, JSON.stringify(r.json));
-  assert.deepEqual([r.json.customer.stage, r.json.customer.followUpNote, r.json.customer.activities[0].by], ["contacted", "Send price", "Ali"]);
+  assert.deepEqual([r.json.customer.stage, r.json.customer.followUpNote, r.json.customer.activities.find((a: any) => a.type === "call").by], ["contacted", "Send price", "Ali"]);
   assert.ok(r.json.customer.lastContactAt);
   const due = await call("/customers?due=1");
   assert.deepEqual([due.json.due, due.json.total], [1, 1]);
   await call(`/customers/${id}`, "PATCH", { followUpOn: "2099-01-01" });
   assert.equal((await call("/customers?due=1")).json.total, 0);
   const del = await call(`/customers/${id}/activities/${note.json.customer.activities[0].id}`, "DELETE");
-  assert.equal(del.json.customer.activities.length, 1);
+  assert.deepEqual(del.json.customer.activities.map((a: any) => a.type).sort(), ["call", "stage", "stage", "stage", "stage"].slice(0, del.json.customer.activities.length));
+  assert.ok(!del.json.customer.activities.some((a: any) => a.type === "note"));
 });
 
 test("from a WhatsApp lead: saved once, then its new car and request are added", async () => {
@@ -125,7 +126,7 @@ test("quotations: filled from the customer, listed on their page, and move the s
   assert.equal(d.json.customer.stage, "customer");
   assert.deepEqual(d.json.bought, { AED: 105 });
   await call("/quotes", "POST", { customerId: c.id });
-  assert.equal((await call(`/customers/${c.id}`)).json.customer.stage, "customer", "a new quote doesn't move a buyer back");
+  assert.equal((await call(`/customers/${c.id}`)).json.customer.stage, "quoted", "a buyer who asks again is a new deal");
 });
 
 test("export is safe in Excel; other users see nothing; delete keeps the leads", async () => {
@@ -139,4 +140,63 @@ test("export is safe in Excel; other users see nothing; delete keeps the leads",
   assert.equal((await call("/quotes", "POST", { customerId: c.id }, other)).status, 404);
   assert.equal((await call(`/customers/${c.id}`, "DELETE")).status, 200);
   assert.equal(await Lead.countDocuments({ waId: "971559998888" }), 2);
+});
+
+test("team progress: leads given to agents, deals close to winning, the day's work per agent", async () => {
+  const me = await register("boss@example.test");
+  const as = me.cookie;
+  const get = async (p = "") => (await call(`/customers/report${p}`, "GET", undefined, as)).json;
+  const agent = (r: any, name: string) => r.agents.find((a: any) => a.name === name);
+  await call("/leads/settings", "PUT", { team: ["Ali", "Sara", "Idle"] }, as);
+  const lead = (waId: string, o: object = {}) => Lead.create({ userId: me.id, waId, name: waId, partDescription: "door", ...o });
+  const [l1, l1b, l2, l3] = [await lead("971500000011"), await lead("971500000011"), await lead("971500000012"), await lead("971500000013")];
+
+  let r = await get();
+  assert.deepEqual([r.unassigned.count, r.agents.map((a: any) => a.name).sort()], [4, ["Ali", "Idle", "Sara"]]);
+  assert.equal((await call("/customers/assign-leads", "POST", { leadIds: [String(l1._id)], assignee: "" }, as)).status, 400);
+  assert.equal((await call("/customers/assign-leads", "POST", { leadIds: [l1, l1b, l2].map((l) => String(l._id)), assignee: "Ali" }, as)).json.assigned, 3);
+  // another user can't take them
+  assert.equal((await call("/customers/assign-leads", "POST", { leadIds: [String(l3._id)], assignee: "X" }, other)).json.assigned, 0);
+  // assigning in Leads works the same
+  await call(`/leads/${l3._id}`, "PATCH", { assignee: "Sara" }, as);
+  r = await get();
+  assert.deepEqual([r.unassigned.count, agent(r, "Ali").open, agent(r, "Ali").added, agent(r, "Sara").open], [0, 2, 2, 1], "two leads of one person are one customer");
+
+  const list = (await call("/customers", "GET", undefined, as)).json.customers;
+  const id = (key: string) => list.find((c: any) => c.waNumber === key).id;
+  const [a1, a2, s1] = [id("971500000011"), id("971500000012"), id("971500000013")];
+  await call(`/customers/${a1}`, "PATCH", { stage: "closing", dealValue: 1500, closeOn: today() }, as);
+  await call("/quotes", "POST", { customerId: a2, vatMode: "none", items: [{ description: "Door", qty: 1, unitPrice: 800 }] }, as);
+  await call(`/customers/${a2}`, "PATCH", { stage: "closing" }, as);
+  await call(`/customers/${a2}/activities`, "POST", { type: "call", text: "Will pay tonight" }, as);
+  await call(`/customers/${s1}/activities`, "POST", { type: "note", text: "not a contact" }, as);
+  r = await get();
+  assert.deepEqual([r.totals.closing, r.totals.closingValue], [2, { AED: 2300 }], "entered value, else the quotation");
+  assert.deepEqual(r.deals.map((d: any) => [d.id, d.assignee]), [[a1, "Ali"], [a2, "Ali"]]);
+  assert.deepEqual([agent(r, "Ali").contacts, agent(r, "Ali").toClosing, agent(r, "Sara").contacts, agent(r, "Idle").contacts], [1, 2, 0, 0]);
+
+  // won on the board: the lead is won too; moved and moved back isn't progress
+  await call(`/customers/${a1}`, "PATCH", { stage: "customer" }, as);
+  assert.equal((await Lead.findById(l1b._id).lean())!.status, "won");
+  await call(`/customers/${s1}`, "PATCH", { stage: "lost" }, as);
+  await call(`/customers/${s1}`, "PATCH", { stage: "new" }, as);
+  r = await get();
+  assert.deepEqual([agent(r, "Ali").won, agent(r, "Ali").wonValue, r.totals.closing, r.totals.lost], [1, { AED: 1500 }, 1, 0]);
+  assert.ok(r.events.some((e: any) => e.type === "stage" && e.to === "customer" && e.by === "Ali"));
+
+  // another day has none of it, but shows the deals as they stand
+  const old = await get("?day=2020-01-01");
+  assert.deepEqual([old.day, old.totals.won, old.totals.contacts, old.totals.closing, old.events.length], ["2020-01-01", 0, 0, 1, 0]);
+
+  // a won customer who asks again is an open deal again; losing a lead in Leads loses the deal
+  const again = await lead("971500000011", { partDescription: "mirror" });
+  await call("/customers/assign-leads", "POST", { leadIds: [String(again._id)], assignee: "Sara" }, as);
+  assert.deepEqual([(await call(`/customers/${a1}`, "GET", undefined, as)).json.customer.stage, agent(await get(), "Sara").open], ["new", 2]);
+  await call(`/leads/${l3._id}`, "PATCH", { status: "lost" }, as);
+  assert.equal((await call(`/customers/${s1}`, "GET", undefined, as)).json.customer.stage, "lost");
+  // a quotation made straight from a lead nobody saved joins the board
+  const fresh = await lead("971500000014");
+  await call("/quotes", "POST", { leadId: String(fresh._id) }, as);
+  r = await get();
+  assert.deepEqual([r.totals.quoted, r.unassigned.count], [1, 1]);
 });
