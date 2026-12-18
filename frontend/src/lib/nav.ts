@@ -20,6 +20,7 @@ import {
   Store,
   Truck,
   Undo2,
+  Users,
   Wallet,
   Warehouse,
   WandSparkles,
@@ -94,6 +95,7 @@ export const GLOBAL_NAV: NavItem[] = [
   { label: "All stores", icon: Store, path: "/stores" },
   { label: "Master Inventory", icon: Warehouse, path: "/inventory", description: "Stock and fitment across all accounts and vendors" },
   { label: "Leads", icon: Inbox, path: "/leads", description: "WhatsApp part requests, read by AI and checked against our stock" },
+  { label: "Customers", icon: Users, path: "/customers", description: "Potential and existing customers, their cars and follow-ups" },
   { label: "Quotations", icon: FileText, path: "/quotes", description: "Quotations and tax invoices for customers" },
 ];
 

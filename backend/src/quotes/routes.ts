@@ -4,6 +4,8 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { HttpError, parseBody } from "../middleware/error";
 import { User } from "../models/User";
+import { advanceStage } from "../customers/link";
+import { Customer } from "../customers/models";
 import { Lead } from "../leads/models";
 import { CURRENCIES, nextNumber, Quote, QUOTE_STATUSES, QuoteSettings } from "./models";
 import { amountInWords, computeTotals } from "./totals";
@@ -81,6 +83,7 @@ const publicQuote = (q: any) => ({
   validityDays: q.validityDays,
   notes: q.notes,
   leadId: q.leadId ? String(q.leadId) : null,
+  customerId: q.customerId ? String(q.customerId) : null,
   createdBy: q.createdBy,
   sentAt: q.sentAt,
   invoicedAt: q.invoicedAt,
@@ -187,10 +190,10 @@ export function quotesRouter() {
     });
   });
 
-  /** a new quotation (from a WhatsApp lead: customer, car and parts filled in) */
+  /** a new quotation (from a WhatsApp lead: customer, car and parts filled in; from a saved customer: details and car) */
   r.post("/", async (req, res) => {
     const userId = uid(req);
-    const { leadId, ...body } = parseBody(quoteBody.extend({ leadId: z.string().optional() }), req.body ?? {});
+    const { leadId, customerId, ...body } = parseBody(quoteBody.extend({ leadId: z.string().optional(), customerId: z.string().optional() }), req.body ?? {});
     const st = await settingsFor(userId);
     const me = await User.findById(userId).select("email name").lean();
     const draft: Record<string, any> = {
@@ -216,9 +219,18 @@ export function quotesRouter() {
           ? [{ description: lead.partDescription || "", partNumber: lead.partNumbers?.[0] ?? "", qty: 1, unitPrice: 0 }]
           : [];
     }
+    if (customerId) {
+      const c: any = await Customer.findOne({ _id: oid(customerId), userId }).lean();
+      if (!c) throw new HttpError(404, "Customer not found");
+      draft.customerId = c._id;
+      draft.customer = { name: c.name, phone: c.phone, email: c.email, company: c.company, trn: c.trn, address: [c.address, c.city, c.country].filter(Boolean).join(", ") };
+      const car = c.vehicles?.[0];
+      if (car && !draft.vehicle) draft.vehicle = { make: car.make, model: car.model, year: car.year, vin: car.vin };
+    }
     const quote = new Quote({ ...draft, ...body });
     quote.total = withTotals(quote).total;
     await quote.save();
+    await advanceStage(userId, { customerId, phone: quote.customer?.phone }, "quoted");
     res.status(201).json({ quote: publicQuote(quote) });
   });
 
@@ -275,6 +287,7 @@ export function quotesRouter() {
     q.paidAt = how ? new Date() : null;
     q.status = how ? "paid" : q.invoiceNumber ? "invoiced" : "accepted";
     await q.save();
+    if (how) await advanceStage(uid(req), { customerId: q.customerId, phone: q.customer?.phone }, "customer");
     res.json({ quote: publicQuote(q) });
   });
 
