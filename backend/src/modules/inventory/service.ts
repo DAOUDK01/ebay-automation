@@ -83,8 +83,11 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
   if (!active.complete) {
     // saved what came back; fail the run so it is retried soon and the reason shows on the sync status
     throw new Error(
-      `Inventory: eBay's active list broke off at page ${active.calls} of ${active.totalPages || "?"} ` +
-        `(${read} of ${active.total || "?"} active listings read) - saved those, marked nothing ended`,
+      (active.problem
+        ? `Inventory: eBay's active list is incomplete - ${active.problem} (${read} active listings read)`
+        : `Inventory: eBay's active list broke off at page ${active.calls} of ${active.totalPages || "?"} ` +
+          `(${read} of ${active.total || "?"} active listings read)`) +
+        ` - saved those, marked nothing ended`,
     );
   }
   const { lowStockThreshold } = await inventorySettings(store._id);

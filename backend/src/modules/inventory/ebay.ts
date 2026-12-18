@@ -4,6 +4,7 @@
  * Parsing is pure and tested; the HTTP side is the shared TradingClient.call.
  */
 import type { TradingClient } from "../../lib/ebay/trading";
+import { readSellerList, SELLING_CAP, SELLING_CAP_PAGES } from "../../lib/ebay/sellerList";
 import { xmlEscape } from "../../lib/ebay/trading";
 import type { InventoryStatus } from "./model";
 
@@ -52,7 +53,7 @@ export function parseSellingItem(it: any, status: InventoryStatus): StockRow {
     itemId: txt(it.ItemID),
     title: txt(it.Title),
     sku: txt(it.SKU),
-    imageUrl: txt(it.PictureDetails?.GalleryURL),
+    imageUrl: txt(it.PictureDetails?.GalleryURL) || txt(it.PictureDetails?.PictureURL),
     url: txt(it.ListingDetails?.ViewItemURL),
     listingType: txt(it.ListingType),
     price: num(priceEl),
@@ -94,8 +95,10 @@ export interface SellingList {
   /** eBay's TotalNumberOfEntries / TotalNumberOfPages (0 = not reported) */
   total: number;
   totalPages: number;
-  /** GetMyeBaySelling calls made */
+  /** eBay calls made */
   calls: number;
+  /** why it isn't complete, when there is more to say than the page it stopped at */
+  problem?: string;
 }
 
 /** Every row of one GetMyeBaySelling list (paged, 200 per page), and whether the read was complete. */
@@ -128,6 +131,16 @@ export async function sellingList(t: Trading, list: ListName, maxPages = MAX_PAG
       // a missing later page, or a first page that came with errors/warnings, means the read broke off
       complete = page === 1 && !arr(root.Errors).length;
       break;
+    }
+    if (
+      list === "ActiveList" &&
+      page === 1 &&
+      (num(block.PaginationResult?.TotalNumberOfEntries) >= SELLING_CAP || num(block.PaginationResult?.TotalNumberOfPages) >= SELLING_CAP_PAGES)
+    ) {
+      // eBay shows at most 25,000 here: read a store this large by end date instead
+      const all = await readSellerList(t);
+      const found = all.items.map((it) => parseSellingItem(it, status));
+      return { rows: found, complete: all.complete, missing: all.missing, total: found.length + all.missing, totalPages: 0, calls: calls + all.calls, problem: all.problem };
     }
     const items = list === "SoldList" ? soldListItems(block) : arr(block.ItemArray?.Item);
     rows.push(...items.map((it) => parseSellingItem(it, status)).filter((r) => r.itemId));

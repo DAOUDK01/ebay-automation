@@ -2,6 +2,7 @@
 import { XMLParser } from "fast-xml-parser";
 import { env } from "../../config/env";
 import { logger, sleep } from "../logger";
+import { readSellerList, SELLING_CAP_PAGES } from "./sellerList";
 import type { ActiveListingSummary, CompatRow, EbayItem, ListingChanges, PackageDetails, Specifics } from "./types";
 
 const COMPAT_LEVEL = "1349";
@@ -214,6 +215,18 @@ export const TRANSIENT_CODES = ["10007"];
 /** The caller gave up (Pause, cancel) while the call waited to retry: it was not sent again. */
 export class CallStopped extends Error {}
 
+/** <Item> from GetMyeBaySelling or GetSellerList */
+const listingSummary = (it: any): ActiveListingSummary => ({
+  itemId: txt(it.ItemID),
+  title: txt(it.Title),
+  sku: txt(it.SKU),
+  price: num(it.SellingStatus?.CurrentPrice),
+  quantitySold: num(it.SellingStatus?.QuantitySold),
+  watchCount: num(it.WatchCount),
+  listingType: txt(it.ListingType),
+  imageUrl: txt(it.PictureDetails?.GalleryURL) || txt([it.PictureDetails?.PictureURL].flat()[0]),
+});
+
 /** The wait before a retry. With `giveUp`, it ends within seconds of the caller giving up. */
 async function retryWait(ms: number, giveUp?: () => Promise<boolean>) {
   if (!giveUp) return sleep(ms);
@@ -305,16 +318,7 @@ export class TradingClient {
     const active = root.ActiveList;
     // no block: an empty list - or, with errors/warnings, a reply that broke off (see allActiveListings)
     if (!active) return { items: [], pages: 0, missing: true, warned: (root.Errors ?? []).length > 0 };
-    const items = (active.ItemArray?.Item ?? []).map((it: any) => ({
-      itemId: txt(it.ItemID),
-      title: txt(it.Title),
-      sku: txt(it.SKU),
-      price: num(it.SellingStatus?.CurrentPrice),
-      quantitySold: num(it.SellingStatus?.QuantitySold),
-      watchCount: num(it.WatchCount),
-      listingType: txt(it.ListingType),
-      imageUrl: txt(it.PictureDetails?.GalleryURL),
-    }));
+    const items = (active.ItemArray?.Item ?? []).map(listingSummary);
     return { items, pages: num(active.PaginationResult?.TotalNumberOfPages) };
   }
 
@@ -328,6 +332,12 @@ export class TradingClient {
       if (p.missing) {
         if (page === 1 && !p.warned) return out; // really no active listings
         throw new EbayApiError(`GetMyeBaySelling: the active list broke off at page ${page} (${out.length} listings read)`);
+      }
+      // eBay shows at most 25,000 here: read a store this large by end date instead
+      if (page === 1 && p.pages >= SELLING_CAP_PAGES) {
+        const all = await readSellerList(this);
+        if (!all.complete) throw new EbayApiError(`GetSellerList: the active list is incomplete (${all.problem})`);
+        return all.items.map(listingSummary);
       }
       out.push(...p.items);
       if (page >= p.pages) return out;
