@@ -8,7 +8,7 @@ import { WatiSettings } from "../leads/models";
 import { HttpError } from "../middleware/error";
 import { headerKey, readTables } from "../master/sheets";
 import { decodeVin } from "../master/vin";
-import { categoryOf, countryOf, httpsIn, isName, languageOf, ownWords, sameName, sideOf } from "./fill";
+import { categoryOf, countryOf, httpsIn, isName, languageOf, ownWords, sideOf, teamMember } from "./fill";
 import { phoneKey } from "./link";
 import { Customer, isFinal, settle, type Stage } from "./models";
 
@@ -172,7 +172,7 @@ export async function importZoho(userId: Types.ObjectId, name: string, buf: Buff
       c.stageAt = messageAt ?? created;
       if (stage === "lost") c.lostReason = get("status").slice(0, 300);
     }
-    const agent = team.find((t) => sameName(t, human) || sameName(t, get("owner")));
+    const agent = teamMember(team, human) ?? teamMember(team, get("owner"));
     if (agent) put("assignee", agent);
     else if (human) unknown.set(human, (unknown.get(human) ?? 0) + 1);
     settle(c);

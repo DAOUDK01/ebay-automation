@@ -93,3 +93,21 @@ export const hasWords = (text: string) => /[\p{L}\d]/u.test(ownWords(text));
 /** "Taha  CS" and "taha cs" are the same person */
 const flat = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 export const sameName = (a: string, b: string) => !!flat(a) && flat(a) === flat(b);
+
+/** job words WATI names carry: "Taha CS", "Atta Procurement" */
+const ROLES = new Set(["cs", "customer", "service", "support", "care", "sales", "procurement", "purchase", "purchasing", "admin", "agent", "manager", "team"]);
+/**
+ * The team member behind a WATI or Zoho name. "Taha CS" is "Taha Siyal" when that is the only Taha in the team;
+ * two different surnames ("Amar Khan", "Amar Raza") are never the same person.
+ */
+export function teamMember(team: string[] | undefined, name: string): string | undefined {
+  const exact = team?.find((t) => sameName(t, name));
+  if (exact) return exact;
+  const words = (s: string) => flat(s).split(" ").filter((w) => w && !ROLES.has(w));
+  const n = words(name);
+  if (!n.length) return undefined;
+  const first = (team ?? []).filter((t) => words(t)[0] === n[0]);
+  if (first.length !== 1) return undefined;
+  const t = words(first[0]!);
+  return n.length === 1 || t.length === 1 || n.join(" ") === t.join(" ") ? first[0] : undefined;
+}

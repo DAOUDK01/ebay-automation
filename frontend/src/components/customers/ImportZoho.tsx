@@ -69,7 +69,7 @@ export function ImportZoho({ onDone, onClose }: { onDone: () => void; onClose: (
             )}
             {look.unknownAgents.length > 0 && (
               <Alert kind="warning">
-                These people answered customers but aren&apos;t in your team: {look.unknownAgents.map((a) => `${a.name} (${a.n})`).join(", ")}. Add them with exactly these names on Team progress first, and their customers are
+                These people answered customers but aren&apos;t in your team: {look.unknownAgents.map((a) => `${a.name} (${a.n})`).join(", ")}. Add them on Team progress first, and their customers are
                 assigned to them.
               </Alert>
             )}

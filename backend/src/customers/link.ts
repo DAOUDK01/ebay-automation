@@ -8,7 +8,7 @@ import { Lead, LeadMessage, WatiSettings } from "../leads/models";
 import { logger } from "../lib/logger";
 import { oneAtATime } from "../lib/oneAtATime";
 import { HttpError } from "../middleware/error";
-import { categoryOf, countryOf, isName, languageOf, ownWords, sameName, sideOf } from "./fill";
+import { categoryOf, countryOf, isName, languageOf, ownWords, sideOf, teamMember } from "./fill";
 import { Customer, isFinal, STAGES, type Stage } from "./models";
 
 /**
@@ -236,7 +236,7 @@ export async function recordReply(userId: Types.ObjectId, m: { waId: string; ope
     if (!c) return;
   }
   const st = await WatiSettings.findOne({ userId }).select("team").lean();
-  const agent = st?.team?.find((t) => sameName(t, m.operator));
+  const agent = teamMember(st?.team, m.operator);
   const by = agent ?? m.operator;
   const dayStart = new Date(`${today(m.at)}T00:00:00+04:00`);
   const mine = { _id: c._id };

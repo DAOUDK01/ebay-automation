@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../src/app";
-import { categoryOf, countryOf, isName, languageOf, missingOf, ownWords, sideOf } from "../src/customers/fill";
+import { categoryOf, countryOf, isName, languageOf, missingOf, ownWords, sideOf, teamMember } from "../src/customers/fill";
 import { enrichImported } from "../src/customers/import";
 import { syncDueLeads, syncLead, today } from "../src/customers/link";
 import { Customer } from "../src/customers/models";
@@ -90,6 +90,16 @@ after(async () => {
   server.close();
   await mongoose.disconnect();
   await mongo.stop();
+});
+
+test("WATI names find the right team member", () => {
+  const team = ["Taha Siyal", "Atta Ullah", "Huzaifa", "Khizar", "Amar Raza"];
+  const found = (n: string) => teamMember(team, n) ?? "";
+  assert.deepEqual(["Taha CS", "Atta  Procurement", "Khizar Procurement", "amar raza", "Huzaifa Khan"].map(found), ["Taha Siyal", "Atta Ullah", "Khizar", "Amar Raza", "Huzaifa"]);
+  assert.deepEqual(["Khadija CS", "Admin Admin", "Amar Khan", "Procurement", ""].map(found), ["", "", "", "", ""]);
+  assert.equal(teamMember(["Taha Siyal", "Taha Khan"], "Taha CS"), undefined, "two people called Taha: nobody is guessed");
+  assert.equal(teamMember(["Taha Siyal", "Taha CS"], "taha cs"), "Taha CS");
+  assert.equal(teamMember(undefined, "Taha"), undefined);
 });
 
 test("details worked out from the phone, the words and the part", async () => {
