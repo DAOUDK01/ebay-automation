@@ -1,3 +1,6 @@
+/** `partial`: why this isn't every active listing - those not in it must not be taken as ended. */
+export type ActiveListings = ActiveListingSummary[] & { partial?: string };
+
 export interface ActiveListingSummary {
   itemId: string;
   title: string;

@@ -2,6 +2,7 @@
 import type { Types } from "mongoose";
 import type { StoreDocument } from "../../models/Store";
 import type { Counts, SyncContext, SyncResult } from "../types";
+import { RENEWING_MS } from "../../lib/ebay/sellerList";
 import { mergeLists, sellingList } from "./ebay";
 import { InventoryItem, InventorySettings, inventorySettings } from "./model";
 
@@ -37,6 +38,7 @@ export function tabFilter(storeId: Types.ObjectId, tab: Tab, threshold: number):
 export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
   const { store } = ctx;
   const t = ctx.clients.trading;
+  const startedAt = Date.now();
   const active = await sellingList(t, "ActiveList");
   const unsold = await sellingList(t, "UnsoldList");
   const sold = await sellingList(t, "SoldList");
@@ -69,7 +71,13 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
   // was active here but eBay no longer lists it as active (ended elsewhere, or older than the 60-day lists)
   const gone = activeKnown
     ? await InventoryItem.updateMany(
-        { storeId: store._id, status: "active", $or: [{ lastSyncedAt: { $lt: now } }, { lastSyncedAt: null }] },
+        {
+          storeId: store._id,
+          status: "active",
+          $or: [{ lastSyncedAt: { $lt: now } }, { lastSyncedAt: null }],
+          // due to renew around now: it may have moved to a date that was already read
+          ...(active.byEndDate ? { endTime: { $not: { $gte: new Date(startedAt - 3600_000), $lte: new Date(startedAt + RENEWING_MS) } } } : {}),
+        },
         { $set: { status: "ended", quantityAvailable: 0 } },
       )
     : null;
@@ -83,11 +91,8 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
   if (!active.complete) {
     // saved what came back; fail the run so it is retried soon and the reason shows on the sync status
     throw new Error(
-      (active.problem
-        ? `Inventory: eBay's active list is incomplete - ${active.problem} (${read} active listings read)`
-        : `Inventory: eBay's active list broke off at page ${active.calls} of ${active.totalPages || "?"} ` +
-          `(${read} of ${active.total || "?"} active listings read)`) +
-        ` - saved those, marked nothing ended`,
+      `Inventory: eBay's active list broke off at page ${active.calls} of ${active.totalPages || "?"} ` +
+        `(${read} of ${active.total || "?"} active listings read) - saved those, marked nothing ended`,
     );
   }
   const { lowStockThreshold } = await inventorySettings(store._id);
@@ -97,7 +102,7 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
     summary:
       `Inventory: ${read} active (${low} low/out of stock), ${unsold.rows.length} unsold, ${sold.rows.length} sold` +
       (gone?.modifiedCount ? `, ${gone.modifiedCount} ended` : "") +
-      (activeKnown ? "" : ` (${active.missing} listings changed while reading - ended ones are checked next time)`) +
+      (activeKnown ? "" : active.problem ? ` - ${active.problem}; nothing marked ended` : ` (${active.missing} listings changed while reading - ended ones are checked next time)`) +
       ` · ${calls} eBay calls`,
   };
 }

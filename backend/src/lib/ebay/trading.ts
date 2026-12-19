@@ -3,7 +3,7 @@ import { XMLParser } from "fast-xml-parser";
 import { env } from "../../config/env";
 import { logger, sleep } from "../logger";
 import { readSellerList, SELLING_CAP_PAGES } from "./sellerList";
-import type { ActiveListingSummary, CompatRow, EbayItem, ListingChanges, PackageDetails, Specifics } from "./types";
+import type { ActiveListings, ActiveListingSummary, CompatRow, EbayItem, ListingChanges, PackageDetails, Specifics } from "./types";
 
 const COMPAT_LEVEL = "1349";
 const ARRAY_TAGS = new Set([
@@ -323,8 +323,8 @@ export class TradingClient {
   }
 
   /** Every active listing. Throws when the read breaks off, so a partial list never counts as the whole one. */
-  async allActiveListings(): Promise<ActiveListingSummary[]> {
-    const out: ActiveListingSummary[] = [];
+  async allActiveListings(): Promise<ActiveListings> {
+    const out: ActiveListings = [];
     for (let page = 1; ; page++) {
       let p = await this.activeListingsPage(page);
       // a missing first page is usually an empty list, but eBay has also left out 25,000 listings once: ask again
@@ -336,8 +336,13 @@ export class TradingClient {
       // eBay shows at most 25,000 here: read a store this large by end date instead
       if (page === 1 && p.pages >= SELLING_CAP_PAGES) {
         const all = await readSellerList(this);
-        if (!all.complete) throw new EbayApiError(`GetSellerList: the active list is incomplete (${all.problem})`);
-        return all.items.map(listingSummary);
+        if (all.complete) {
+          const list: ActiveListings = all.items.map(listingSummary);
+          if (all.missing) list.partial = `${all.missing} listings changed while reading`;
+          return list;
+        }
+        // too many for eBay's daily calls, or the read broke off: carry on with the 25,000 eBay shows here, and end nothing
+        out.partial = all.problem;
       }
       out.push(...p.items);
       if (page >= p.pages) return out;

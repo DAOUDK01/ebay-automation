@@ -94,7 +94,9 @@ export async function syncListings(store: StoreDocument, deps: PipelineDeps): Pr
   // seller with 25,000): those missed for the first time stay active; missed twice in a row, they really ended
   const gone = { storeId: store._id, active: true, lastSyncedAt: { $lt: now } };
   const vanished = await Listing.countDocuments(gone);
-  if (vanished >= 100 && vanished > items.length) {
+  if (items.partial) {
+    logger.warn(`[${store.name}] not every active listing was read (${items.partial}) - kept ${vanished} others as they were`);
+  } else if (vanished >= 100 && vanished > items.length) {
     await Listing.updateMany({ ...gone, missedAt: { $ne: null } }, { $set: { active: false, missedAt: null } });
     const kept = (await Listing.updateMany({ ...gone, missedAt: null }, { $set: { missedAt: now } })).modifiedCount;
     if (kept) {

@@ -99,6 +99,8 @@ export interface SellingList {
   calls: number;
   /** why it isn't complete, when there is more to say than the page it stopped at */
   problem?: string;
+  /** read by end date: listings about to renew may be absent although they're live */
+  byEndDate?: boolean;
 }
 
 /** Every row of one GetMyeBaySelling list (paged, 200 per page), and whether the read was complete. */
@@ -109,6 +111,8 @@ export async function sellingList(t: Trading, list: ListName, maxPages = MAX_PAG
   let total = 0;
   let totalPages = 0;
   let calls = 0;
+  let problem = "";
+  let beyond = 0;
   const ask = (page: number) =>
     t.call(
       "GetMyeBaySelling",
@@ -139,8 +143,14 @@ export async function sellingList(t: Trading, list: ListName, maxPages = MAX_PAG
     ) {
       // eBay shows at most 25,000 here: read a store this large by end date instead
       const all = await readSellerList(t);
-      const found = all.items.map((it) => parseSellingItem(it, status));
-      return { rows: found, complete: all.complete, missing: all.missing, total: found.length + all.missing, totalPages: 0, calls: calls + all.calls, problem: all.problem };
+      calls += all.calls;
+      if (all.complete) {
+        const found = all.items.map((it) => parseSellingItem(it, status));
+        return { rows: found, complete: true, missing: all.missing, total: all.total, totalPages: 0, calls, byEndDate: true };
+      }
+      // too many for eBay's daily calls, or the read broke off: carry on with the 25,000 eBay shows here (`missing` keeps the others from being ended)
+      problem = all.problem;
+      beyond = Math.max(1, all.total - SELLING_CAP);
     }
     const items = list === "SoldList" ? soldListItems(block) : arr(block.ItemArray?.Item);
     rows.push(...items.map((it) => parseSellingItem(it, status)).filter((r) => r.itemId));
@@ -154,7 +164,7 @@ export async function sellingList(t: Trading, list: ListName, maxPages = MAX_PAG
   }
   // SoldList counts transactions, not items, so only the active/unsold lists can be checked against eBay's total
   const missing = list !== "SoldList" && total ? Math.max(0, total - new Set(rows.map((r) => r.itemId)).size) : 0;
-  return { rows, complete, missing, total, totalPages, calls };
+  return { rows, complete, missing: missing + beyond, total: total + beyond, totalPages, calls, ...(problem ? { problem } : {}) };
 }
 
 /** Merge the three lists into one row per item: active wins, then unsold, then ended (sold). */
