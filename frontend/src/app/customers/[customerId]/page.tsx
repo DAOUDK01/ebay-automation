@@ -5,12 +5,13 @@ import { useParams, useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import useSWR from "swr";
 import { confirmDialog } from "@/components/confirm";
+import { AskDetails, Filled, Heat, LostDialog } from "@/components/customers/bits";
 import { CustomerForm, useTeam } from "@/components/customers/CustomerForm";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, cx, Loading } from "@/components/ui";
 import { api, dateTime, fetcher, timeAgo } from "@/lib/api";
 import {
-  ACTIVITIES, addDays, carText, dayText, fieldsOf, INTERESTS, labelOf, nameOf, SOURCES, stageOf, STAGES, TYPES,
+  ACTIVITIES, addDays, carText, CONDITIONS, dayText, fieldsOf, INTERESTS, labelOf, nameOf, PART_CATEGORIES, SOURCES, stageOf, STAGES, TYPES,
   type Activity, type Customer, type CustomerPage, type LogType,
 } from "@/lib/customers";
 import { AVAIL, LEAD_STATUSES } from "@/lib/leads";
@@ -24,10 +25,11 @@ export default function CustomerDetailPage() {
   const { data, error, mutate } = useSWR<CustomerPage>(`/customers/${id}`, fetcher);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState("");
+  const [losing, setLosing] = useState(false);
 
   const back = (
     <Link href="/customers/all" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
-      <ArrowLeft className="h-4 w-4" /> All customers
+      <ArrowLeft className="h-4 w-4" /> Leads &amp; customers
     </Link>
   );
   if (error && !data)
@@ -39,7 +41,7 @@ export default function CustomerDetailPage() {
     );
   if (!data) return <Loading />;
   const c = data.customer;
-  const keep = (customer: Customer) => mutate({ ...data, customer }, { revalidate: false });
+  const keep = (customer: Customer) => mutate({ ...data, customer: { ...customer, chatLink: c.chatLink } }, { revalidate: false });
 
   /** one action at a time, its error as a toast; true when it worked */
   async function run(what: string, fn: () => Promise<void>) {
@@ -100,6 +102,14 @@ export default function CustomerDetailPage() {
     ["Address", [c.address, c.city, c.country].filter(Boolean).join(", ")],
     ["TRN", c.trn],
     ["Found us by", labelOf(SOURCES, c.source)],
+    [
+      "Ad or post",
+      c.adSource && (
+        <a href={c.adSource} target="_blank" rel="noreferrer" className="break-all text-brand-700 hover:underline">
+          {c.adSource.replace(/^https:\/\/(www\.)?/, "")}
+        </a>
+      ),
+    ],
     ["Tags", c.tags.join(", ")],
     ["Added", `${docDate(c.createdAt)}${c.createdBy ? ` by ${c.createdBy}` : ""}`],
   ];
@@ -112,14 +122,16 @@ export default function CustomerDetailPage() {
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-semibold text-slate-900">{nameOf(c)}</h1>
             <Badge color={stageOf(c.stage).color}>{stageOf(c.stage).label}</Badge>
+            <Heat interest={c.interest} stage={c.stage} />
+            <Filled missing={c.missing} className="ml-1" />
           </div>
           <p className="text-sm text-slate-500">{[c.phone, c.lastContactAt ? `last contact ${timeAgo(c.lastContactAt)}` : "not contacted yet"].filter(Boolean).join(" · ")}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {c.waNumber && (
             <>
-              <a className={linkButton} href={`https://wa.me/${c.waNumber}`} target="_blank" rel="noreferrer">
-                <MessageCircle className="h-4 w-4 text-emerald-600" /> WhatsApp
+              <a className={linkButton} href={c.chatLink || `https://wa.me/${c.waNumber}`} target="_blank" rel="noreferrer">
+                <MessageCircle className="h-4 w-4 text-emerald-600" /> {c.chatLink ? "Chat in WATI" : "WhatsApp"}
               </a>
               <a className={linkButton} href={`tel:+${c.waNumber}`}>
                 <Phone className="h-4 w-4" /> Call
@@ -173,6 +185,19 @@ export default function CustomerDetailPage() {
             )}
           </Card>
 
+          {data.messages.length > 0 && (
+            <Card title={`What they wrote (${c.messages > data.messages.length ? `last ${data.messages.length}` : data.messages.length})`}>
+              <ul className="max-h-80 space-y-2 overflow-y-auto">
+                {data.messages.map((m, i) => (
+                  <li key={i} className="rounded-md bg-slate-50 px-3 py-2 text-sm">
+                    <p dir="auto" className="whitespace-pre-wrap break-words text-slate-800">{m.text}</p>
+                    {m.at && <p className="mt-0.5 text-xs text-slate-400">{dateTime(m.at)}</p>}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
           <Card title={`WhatsApp requests (${data.leads.length})`}>
             {!data.leads.length ? (
               <p className="text-sm text-slate-500">No lead with this phone number.</p>
@@ -208,9 +233,14 @@ export default function CustomerDetailPage() {
             </div>
           )}
 
+          <Card title="Details to get">
+            {c.reading && <p className="mb-2 text-sm text-slate-500">The AI is about to read their messages and fill in what it finds.</p>}
+            <AskDetails c={c} />
+          </Card>
+
           <Card title="Sales">
             <div className="space-y-3">
-              <Quick label="Stage" value={c.stage} options={STAGES} disabled={!!busy} onChange={(stage) => patch({ stage })} />
+              <Quick label="Stage" value={c.stage} options={STAGES} disabled={!!busy} onChange={(stage) => (stage === "lost" ? setLosing(true) : patch({ stage }))} />
               <Quick label="Interest" value={c.interest} options={INTERESTS} disabled={!!busy} onChange={(interest) => patch({ interest })} />
               {(c.dealValue > 0 || c.closeOn) && (
                 <p className="text-sm text-slate-600">{[c.dealValue > 0 && fmt(c.dealValue, "AED"), c.closeOn && `expected to close ${dayText(c.closeOn)}`].filter(Boolean).join(" · ")}</p>
@@ -222,6 +252,13 @@ export default function CustomerDetailPage() {
 
           <Card title="What they need">
             <p className="whitespace-pre-wrap text-sm text-slate-800">{c.lookingFor || <span className="text-slate-400">Nothing noted yet.</span>}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-1">
+              {[c.partCategory && labelOf(PART_CATEGORIES, c.partCategory), c.partSide, c.partCondition && labelOf(CONDITIONS, c.partCondition)].filter(Boolean).map((x) => (
+                <Badge key={x}>{x}</Badge>
+              ))}
+              {c.availability && <Badge color={AVAIL[c.availability].color}>{AVAIL[c.availability].label}</Badge>}
+            </div>
+            {c.stockNote && <p className="mt-2 text-xs text-slate-500">{c.stockNote}</p>}
             {c.vehicles.length > 0 && (
               <ul className="mt-3 space-y-2 border-t border-slate-100 pt-3 text-sm">
                 {c.vehicles.map((v, i) => (
@@ -249,6 +286,16 @@ export default function CustomerDetailPage() {
           </Card>
         </div>
       </div>
+      {losing && (
+        <LostDialog
+          name={nameOf(c)}
+          onCancel={() => setLosing(false)}
+          onPick={(lostReason) => {
+            setLosing(false);
+            patch({ stage: "lost", lostReason });
+          }}
+        />
+      )}
     </>
   );
 }

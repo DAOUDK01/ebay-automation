@@ -4,7 +4,11 @@
  * of messages costs one check.
  */
 import type { Types } from "mongoose";
+import { hasWords, httpsIn } from "../customers/fill";
+import { phoneKey, syncLead } from "../customers/link";
+import { Customer } from "../customers/models";
 import { logger } from "../lib/logger";
+import { oneAtATime } from "../lib/oneAtATime";
 import { dedupe } from "../master/partNumbers";
 import { decodeVin } from "../master/vin";
 import { extractRequest } from "./extract";
@@ -30,7 +34,8 @@ export async function analyzeLead(lead: LeadDoc, opts: { reextract?: boolean } =
   const edited = new Set<string>((lead.get("edited") as string[]) ?? []);
   let note = "";
   if (opts.reextract !== false && text) {
-    const x = await extractRequest(lead.userId, text, useClaude);
+    // only the ad's ready-made text so far: nothing for the AI to read
+    const x = await extractRequest(lead.userId, hasWords(text) ? text : "", useClaude);
     note = x.note;
     const car = lead.car ?? ({} as any);
     if (!edited.has("make")) lead.set("car.make", x.make || car.make || "");
@@ -40,6 +45,8 @@ export async function analyzeLead(lead: LeadDoc, opts: { reextract?: boolean } =
     if (!edited.has("partDescription") && x.partDescription) lead.partDescription = x.partDescription;
     // the whole conversation is read again each time, so this replaces earlier guesses
     if (!edited.has("partNumbers")) lead.partNumbers = dedupe(x.partNumbers).slice(0, 10);
+    if (x.city) lead.city = x.city;
+    if (x.condition) lead.condition = x.condition;
     if (x.searchTerms.length) lead.searchTerms = x.searchTerms;
   }
   // a VIN fills in what the customer didn't say (make / model / year); what they or the team said stays
@@ -64,7 +71,7 @@ export async function analyzeLead(lead: LeadDoc, opts: { reextract?: boolean } =
       partDescription: lead.partDescription,
       searchTerms: lead.searchTerms.length ? lead.searchTerms : lead.partDescription.split(/[,;]+/).map((s) => s.trim()).filter(Boolean),
     },
-    text,
+    hasWords(text) ? text : "",
     useClaude,
   );
   lead.availability = m.availability;
@@ -82,7 +89,9 @@ export async function analyzeLead(lead: LeadDoc, opts: { reextract?: boolean } =
     if (!lead.assignee && st?.unavailableAssignee) lead.assignee = st.unavailableAssignee;
     if (lead.status === "new") lead.status = "sourcing";
   }
+  lead.crmAt = null;
   await lead.save();
+  await syncLead(lead); // its customer record fills in
   return lead;
 }
 
@@ -95,23 +104,14 @@ export interface Incoming {
   at?: Date;
   source?: string;
   conversationId?: string;
+  sourceUrl?: string;
 }
 
 /**
+ * Store a customer message (once, even if delivered twice) on their open lead or a new one. null = duplicate.
  * One customer's messages are stored one after another: WATI delivers a burst of messages at the same moment,
  * and two at once would each start a new lead. (One API process receives the webhooks.)
  */
-const queues = new Map<string, Promise<unknown>>();
-function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = queues.get(key) ?? Promise.resolve();
-  const run = prev.then(fn, fn);
-  const tail = run.catch(() => {});
-  queues.set(key, tail);
-  void tail.then(() => queues.get(key) === tail && queues.delete(key));
-  return run;
-}
-
-/** Store a customer message (once, even if delivered twice) on their open lead or a new one. null = duplicate. */
 export function ingestMessage(userId: Types.ObjectId | string, m: Incoming): Promise<LeadDoc | null> {
   return m.waId ? oneAtATime(`${userId}:${m.waId}`, () => storeMessage(userId, m)) : storeMessage(userId, m);
 }
@@ -130,6 +130,7 @@ async function storeMessage(userId: Types.ObjectId | string, m: Incoming): Promi
     throw e;
   }
   if (m.name && !lead.name) lead.name = m.name;
+  if (!lead.adSource) lead.adSource = httpsIn(m.sourceUrl);
   if (m.conversationId) lead.conversationId = m.conversationId;
   lead.lastMessage = (m.type && m.type !== "text" && !m.text ? `[${m.type}]` : m.text).slice(0, 500);
   lead.lastMessageAt = at;
@@ -137,6 +138,9 @@ async function storeMessage(userId: Types.ObjectId | string, m: Incoming): Promi
   lead.unread = (lead.unread ?? 0) + 1;
   if (m.text) lead.analyzeAfter = new Date(Date.now() + QUIET_MS);
   await lead.save();
+  // somebody we know wrote again: they are waiting for an answer
+  const key = phoneKey(m.waId);
+  if (key) await Customer.updateOne({ userId, phoneKey: key }, { $set: { lastMessage: lead.lastMessage, lastInboundAt: at }, $inc: { messages: 1 } });
   return lead;
 }
 

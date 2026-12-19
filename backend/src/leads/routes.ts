@@ -5,7 +5,7 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { env } from "../config/env";
 import { logger } from "../lib/logger";
-import { customerFromLead } from "../customers/link";
+import { customerFromLead, recordReply } from "../customers/link";
 import { HttpError, parseBody } from "../middleware/error";
 import { dedupe, isPartNumberLike } from "../master/partNumbers";
 import { AVAILABILITY, Lead, LEAD_STATUSES, LeadMessage, WatiSettings } from "./models";
@@ -41,6 +41,9 @@ const publicSettings = (s: any) => ({
   team: s.team ?? [],
   unavailableAssignee: s.unavailableAssignee ?? "",
   useClaude: s.useClaude !== false,
+  autoAssign: !!s.autoAssign,
+  /** WATI tells us about agents' replies too */
+  lastReplyAt: s.lastReplyAt ?? null,
   lastWebhookAt: s.lastWebhookAt,
   lastError: s.lastError,
 });
@@ -80,9 +83,19 @@ export function watiWebhookRouter() {
     res.json({ ok: true });
     const b: any = req.body ?? {};
     const event = String(b.eventType ?? b.event_type ?? "");
-    if (event !== "message" || b.owner === true || !b.waId) return;
+    if (!b.waId) return;
+    const reply = /^sessionMessageSent(_v2)?$/.test(event);
+    if (!reply && (event !== "message" || b.owner === true)) return;
     try {
       const at = b.timestamp && /^\d+$/.test(String(b.timestamp)) ? new Date(Number(b.timestamp) * 1000) : b.created ? new Date(b.created) : new Date();
+      if (reply) {
+        // an agent answered in WATI (not the bot): it counts as their contact
+        const operator = String(b.operatorName ?? "").trim().slice(0, 60);
+        if (!operator || b.chatbotTriggeredEventId || /\bbot\b/i.test(operator)) return;
+        await recordReply(st.userId, { waId: String(b.waId), operator, text: String(b.text ?? ""), at });
+        await WatiSettings.updateOne({ _id: st._id }, { $set: { lastReplyAt: new Date() } });
+        return;
+      }
       await ingestMessage(st.userId, {
         waMessageId: String(b.id ?? b.whatsappMessageId ?? ""),
         waId: String(b.waId),
@@ -90,6 +103,7 @@ export function watiWebhookRouter() {
         text: String(b.text ?? ""),
         type: String(b.type ?? "text"),
         conversationId: String(b.conversationId ?? ""),
+        sourceUrl: String(b.sourceUrl ?? ""),
         at,
       });
       await WatiSettings.updateOne({ _id: st._id }, { $set: { lastWebhookAt: new Date(), lastError: "" } });
@@ -117,6 +131,7 @@ export function leadsRouter() {
         team: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
         unavailableAssignee: z.string().trim().max(60).optional(),
         useClaude: z.boolean().optional(),
+        autoAssign: z.boolean().optional(),
       }),
       req.body,
     );
@@ -125,6 +140,7 @@ export function leadsRouter() {
     if (body.team) st.team = [...new Set(body.team)];
     if (body.unavailableAssignee !== undefined) st.unavailableAssignee = body.unavailableAssignee;
     if (body.useClaude !== undefined) st.useClaude = body.useClaude;
+    if (body.autoAssign !== undefined) st.autoAssign = body.autoAssign;
     st.tokenEnc = ""; // replies aren't sent from here any more: no WATI token is kept
     await st.save();
     res.json({ settings: publicSettings(st) });

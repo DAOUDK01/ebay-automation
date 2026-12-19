@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import useSWR from "swr";
 import { confirmDialog } from "@/components/confirm";
+import { LostDialog } from "@/components/customers/bits";
 import { toast } from "@/components/toast";
-import { Alert, Badge, Button, Card, cx, Empty, SkeletonStats, Stat, Table } from "@/components/ui";
+import { Alert, Badge, Button, Card, cx, Empty, SkeletonStats, Stat, Table, Toggle } from "@/components/ui";
 import { api, fetcher, timeAgo } from "@/lib/api";
 import { ACTIVITIES, addDays, dayText, labelOf, moneyText, stageOf, STAGES, type Deal, type TeamReport } from "@/lib/customers";
 import { AVAIL } from "@/lib/leads";
@@ -44,12 +45,12 @@ export default function TeamProgressPage() {
         )}
       </div>
 
-      <TeamNames team={data.team} onSaved={() => mutate()} />
+      <TeamNames team={data.team} autoAssign={data.autoAssign} onSaved={() => mutate()} />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="Close to win" value={t.closing} hint={moneyText(t.closingValue) || "right now"} icon={Target} tone="brand" />
         <Stat label={`Won ${when}`} value={t.won} hint={moneyText(t.wonValue) || (t.lost ? `${t.lost} lost` : "no sale yet")} icon={Trophy} tone={t.won ? "green" : "default"} />
-        <Stat label={`Contacts ${when}`} value={t.contacts} hint="calls, messages, visits logged" icon={MessageCircle} />
+        <Stat label={`Contacts ${when}`} value={t.contacts} hint={data.countsReplies ? "WhatsApp replies and logged calls, visits" : "calls, messages, visits logged"} icon={MessageCircle} />
         <Stat label="Follow-ups missed" value={t.overdue} hint="their date has passed" icon={TriangleAlert} tone={t.overdue ? "red" : "default"} href={listHref({ due: "1" })} />
       </div>
 
@@ -148,10 +149,13 @@ export default function TeamProgressPage() {
 
 function Deals({ deals, today, onChanged }: { deals: Deal[]; today: string; onChanged: () => void }) {
   const [busy, setBusy] = useState("");
-  async function move(d: Deal, stage: string) {
+  const [losing, setLosing] = useState<Deal | null>(null);
+  async function move(d: Deal, stage: string, lostReason?: string) {
+    if (stage === "lost" && !lostReason) return setLosing(d);
+    setLosing(null);
     setBusy(d.id);
     try {
-      await api(`/customers/${d.id}`, { method: "PATCH", body: { stage } });
+      await api(`/customers/${d.id}`, { method: "PATCH", body: { stage, ...(lostReason ? { lostReason } : {}) } });
       toast.success(`${d.name}: ${stageOf(stage).label}`);
       onChanged();
     } catch (e: any) {
@@ -161,6 +165,8 @@ function Deals({ deals, today, onChanged }: { deals: Deal[]; today: string; onCh
     }
   }
   return (
+    <>
+    {losing && <LostDialog name={losing.name} onCancel={() => setLosing(null)} onPick={(r) => move(losing, "lost", r)} />}
     <Table bare>
       <thead>
         <tr>
@@ -206,18 +212,19 @@ function Deals({ deals, today, onChanged }: { deals: Deal[]; today: string; onCh
         ))}
       </tbody>
     </Table>
+    </>
   );
 }
 
 /** the agents: shared with Leads > WATI & team */
-function TeamNames({ team, onSaved }: { team: string[]; onSaved: () => void }) {
+function TeamNames({ team, autoAssign, onSaved }: { team: string[]; autoAssign: boolean; onSaved: () => void }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  async function save(next: string[]) {
+  async function save(next: string[], share = autoAssign) {
     setBusy(true);
     try {
-      await api("/leads/settings", { method: "PUT", body: { team: next } });
+      await api("/leads/settings", { method: "PUT", body: { team: next, autoAssign: share } });
       setName("");
       onSaved();
     } catch (e: any) {
@@ -232,7 +239,7 @@ function TeamNames({ team, onSaved }: { team: string[]; onSaved: () => void }) {
   if (team.length && !open)
     return (
       <p className="!mt-3 text-sm text-slate-500">
-        Team: {team.join(", ")}{" "}
+        Team: {team.join(", ")}. {autoAssign ? "New customers are shared out in turn." : "New customers wait for you to assign them."}{" "}
         <button className="font-medium text-brand-700 hover:underline" onClick={() => setOpen(true)}>
           Edit
         </button>
@@ -268,6 +275,12 @@ function TeamNames({ team, onSaved }: { team: string[]; onSaved: () => void }) {
           </Button>
         )}
       </div>
+      {team.length > 0 && (
+        <div className="mt-4">
+          <Toggle checked={autoAssign} disabled={busy} onChange={(v) => save(team, v)} label="Share new customers out between the team, one each in turn" />
+        </div>
+      )}
+      <p className="mt-3 text-xs text-slate-500">Use the names agents have in WATI (for example &quot;Taha CS&quot;), so their replies there count for them.</p>
     </Card>
   );
 }
