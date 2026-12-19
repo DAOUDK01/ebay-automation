@@ -6,9 +6,11 @@
  *  1. index all listings from the Inventory sync (title + SKU part numbers) - no eBay calls
  *  2. fill fitment/specifics for free from the optimizer's saved snapshots of listings it already read
  *  3. read up to CATALOG_DETAILS_PER_RUN full listings from eBay (GetItem) per run, oldest first,
- *     so eBay's daily call limit is never used up (a store of 8,000 listings is complete in about a day)
+ *     and at most CATALOG_DETAILS_PER_DAY in 24 hours over all stores: eBay allows the whole app about 5,000
+ *     Trading calls a day, and orders, messages and the listing syncs need theirs
  */
 import { ConnectionRejected } from "../lib/ebay/auth";
+import { EbayRateLimited } from "../lib/ebay/trading";
 import type { CompatRow, EbayItem } from "../lib/ebay/types";
 import { Listing } from "../models/Listing";
 import { Proposal } from "../models/Proposal";
@@ -19,6 +21,8 @@ import { ListingPart } from "./models";
 import { dedupe, isPartNumberLike, listingPartNumbers, normPn } from "./partNumbers";
 
 export const DETAILS_PER_RUN = Math.max(0, Number(process.env.CATALOG_DETAILS_PER_RUN ?? 40));
+/** over all stores, in any 24 hours (40 every 15 minutes was 3,800 a day, and everything else got error 518) */
+export const DETAILS_PER_DAY = Math.max(0, Number(process.env.CATALOG_DETAILS_PER_DAY ?? 1500));
 /** full listings are read again after this long, or as soon as their title changes */
 export const DETAILS_MAX_AGE_DAYS = 30;
 /** a listing eBay failed to return is tried again after this long */
@@ -123,7 +127,8 @@ export async function loadDetails(store: StoreDocument, trading: { getItem: (id:
     await ListingPart.updateOne({ storeId: store._id, itemId }, { $set: { ...detailsFields(item), detailsAt: new Date() } });
     return true;
   } catch (e: any) {
-    if (e instanceof ConnectionRejected) throw e;
+    // not this listing's fault: don't mark it as failed
+    if (e instanceof ConnectionRejected || e instanceof EbayRateLimited) throw e;
     const retryAt = new Date(Date.now() - (DETAILS_MAX_AGE_DAYS * 24 - RETRY_AFTER_HOURS) * 3600_000);
     await ListingPart.updateOne({ storeId: store._id, itemId }, { $set: { detailsAt: retryAt, detailsError: String(e?.message ?? e).slice(0, 300) } });
     return false;
@@ -149,18 +154,26 @@ async function dueForDetails(store: StoreDocument, limit: number): Promise<strin
   return [...never, ...stale].map((p) => p.itemId);
 }
 
-export async function syncCatalog(ctx: SyncContext, perRun = DETAILS_PER_RUN): Promise<SyncResult> {
+export async function syncCatalog(ctx: SyncContext, perRun = DETAILS_PER_RUN, perDay = DETAILS_PER_DAY): Promise<SyncResult> {
   const { store } = ctx;
   const indexed = await indexListings(store);
   const fromSnapshots = await fillFromSnapshots(store);
   let read = 0;
-  for (const itemId of await dueForDetails(store, perRun)) {
-    if (await loadDetails(store, ctx.clients.trading, itemId)) read++;
+  let limited = false;
+  const today = await ListingPart.countDocuments({ detailsAt: { $gte: new Date(Date.now() - 86400_000) } });
+  for (const itemId of await dueForDetails(store, Math.min(perRun, perDay - today))) {
+    try {
+      if (await loadDetails(store, ctx.clients.trading, itemId)) read++;
+    } catch (e) {
+      if (!(e instanceof EbayRateLimited)) throw e;
+      limited = true; // the index itself is up to date; the rest is read once eBay allows calls again
+      break;
+    }
   }
   const [withDetails, active] = await Promise.all([
     ListingPart.countDocuments({ storeId: store._id, status: "active", detailsAt: { $ne: null }, detailsError: "" }),
     ListingPart.countDocuments({ storeId: store._id, status: "active" }),
   ]);
-  const extra = [fromSnapshots && `${fromSnapshots} from saved snapshots`, read && `${read} read from eBay`].filter(Boolean).join(", ");
+  const extra = [fromSnapshots && `${fromSnapshots} from saved snapshots`, read && `${read} read from eBay`, limited && "stopped: eBay's daily call limit is used up"].filter(Boolean).join(", ");
   return { summary: `Master inventory: ${indexed} listings indexed, ${withDetails}/${active} active with fitment details${extra ? ` (${extra})` : ""}` };
 }

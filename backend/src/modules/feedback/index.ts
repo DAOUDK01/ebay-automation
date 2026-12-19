@@ -14,6 +14,8 @@ const feedback: AccountModule = {
   router: feedbackRouter(),
   sync: syncFeedback,
   counts: feedbackCounts,
+  // every 15 minutes used up calls that orders, messages and listings need (a manual refresh still runs it)
+  minIntervalMin: 60,
 };
 
 export default feedback;

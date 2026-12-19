@@ -197,6 +197,7 @@ listingPartSchema.index({ storeId: 1, itemId: 1 }, { unique: true });
 listingPartSchema.index({ userId: 1, partNumbers: 1 });
 listingPartSchema.index({ userId: 1, skuNorm: 1 });
 listingPartSchema.index({ storeId: 1, status: 1, detailsAt: 1 });
+listingPartSchema.index({ detailsAt: 1 }); // how many were read in the last 24 hours (catalog.ts)
 
 export const ListingPart = model("MiListingPart", listingPartSchema);
 
