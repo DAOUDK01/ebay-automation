@@ -85,6 +85,15 @@ export default function LeadSettingsPage() {
             <Alert>The last message couldn&apos;t be processed: {s.lastError}</Alert>
           </div>
         )}
+        <p className="mt-2 text-sm text-slate-600">
+          {s.lastReplyAt ? (
+            <>Agents&apos; replies in WATI are counted in the CRM. Last one {timeAgo(s.lastReplyAt)}.</>
+          ) : (
+            <>
+              To count agents&apos; WhatsApp replies in the CRM, also tick the <b>Session Message Sent</b> event for this address in WATI.
+            </>
+          )}
+        </p>
         <div className="mt-4 max-w-sm">
           <label className="label">WATI account number (for &quot;Open chat in WATI&quot; links)</label>
           <div className="flex gap-2">

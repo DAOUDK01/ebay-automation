@@ -81,6 +81,9 @@ export interface LeadSettings {
   team: string[];
   unavailableAssignee: string;
   useClaude: boolean;
+  autoAssign: boolean;
+  /** the last agent reply WATI told us about */
+  lastReplyAt: string | null;
   lastWebhookAt: string | null;
   lastError: string;
 }

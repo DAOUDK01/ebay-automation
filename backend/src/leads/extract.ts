@@ -1,6 +1,7 @@
 /** Read what a customer wants from their WhatsApp messages: car, VIN, parts, part numbers. */
 import type { Types } from "mongoose";
 import { env } from "../config/env";
+import { categoryOf } from "../customers/fill";
 import { addMasterUsage, masterSpend } from "../master/models";
 import { dedupe, isPartNumberLike, normPn } from "../master/partNumbers";
 import { claudeConfig, researchDeps } from "../master/research";
@@ -55,8 +56,11 @@ Work out what they want:
 - car: make, model, year and VIN if they gave them (translate Arabic names to the usual English name, e.g. "بيجاس" -> Kia Pegas; leave a value empty if it isn't said or clearly implied)
 - partDescription: the parts they ask for, short, in English, with side/position ("front right headlight, right side mirror")
 - searchTerms: 2-8 short English words or phrases a seller would use in an eBay listing title for these parts ("headlight", "head lamp", "side mirror", "door mirror", "gearbox", "transmission")
+- city: the city or emirate they say they are in or want delivery to, in English ("Sharjah"); empty if not said
+- condition: "new" or "used" if they said which they want, else empty
 - partNumbers: OEM / aftermarket / interchange numbers exactly as written in the messages (none if there are none; never invent one)
-Ignore greetings, prices, cities and the seller's own messages.`;
+Many chats open with an ad's ready-made text that lists several parts ("I need a Headlight, Tail Light or Side Mirror for my car"): it is not a request. Use it only to understand what they write next; if they never say which part, leave partDescription and searchTerms empty.
+Ignore greetings, prices and the seller's own messages.`;
 
 export const EXTRACT_SCHEMA = {
   type: "object",
@@ -69,8 +73,10 @@ export const EXTRACT_SCHEMA = {
     partDescription: { type: "string" },
     searchTerms: { type: "array", items: { type: "string" } },
     partNumbers: { type: "array", items: { type: "string" } },
+    city: { type: "string" },
+    condition: { type: "string", enum: ["", "new", "used"] },
   },
-  required: ["make", "model", "year", "vin", "partDescription", "searchTerms", "partNumbers"],
+  required: ["city", "condition", "make", "model", "year", "vin", "partDescription", "searchTerms", "partNumbers"],
 } as const;
 
 export interface Extracted {
@@ -81,6 +87,8 @@ export interface Extracted {
   vin: string;
   partDescription: string;
   searchTerms: string[];
+  city: string;
+  condition: string;
   /** "" when fine; otherwise why Claude wasn't used or failed (the regex results are still returned) */
   note: string;
   costUsd: number;
@@ -92,7 +100,8 @@ export async function budgetLeft(userId: Types.ObjectId | string) {
 
 /** Regex for part numbers / VIN / year always; Claude for the rest when allowed and the budget isn't used up. */
 export async function extractRequest(userId: Types.ObjectId | string, text: string, useClaude = true): Promise<Extracted> {
-  const t = String(text ?? "").slice(-4000);
+  // "٢٠١٢" is 2012
+  const t = String(text ?? "").slice(-4000).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
   const vehicle = findVehicle(t);
   const base: Extracted = {
     partNumbers: findPartNumbers(t),
@@ -102,6 +111,8 @@ export async function extractRequest(userId: Types.ObjectId | string, text: stri
     vin: findVins(t)[0] ?? "",
     partDescription: "",
     searchTerms: [],
+    city: "",
+    condition: "",
     note: "",
     costUsd: 0,
   };
@@ -110,7 +121,8 @@ export async function extractRequest(userId: Types.ObjectId | string, text: stri
     Object.assign(base, { make, model: model.join(" ") });
   }
   const words = t.split(/\s+/).filter((w) => /\p{L}/u.test(w));
-  if (!useClaude || words.length < 2) return base;
+  // one word is usually a greeting, unless it names a part ("gearbox")
+  if (!useClaude || !words.length || (words.length < 2 && categoryOf(t) === "other")) return base;
   if (!(await budgetLeft(userId))) return { ...base, note: "Claude budget used up this month" };
   try {
     const r = await researchDeps.ask<Omit<Extracted, "note" | "costUsd">>({
@@ -134,6 +146,8 @@ export async function extractRequest(userId: Types.ObjectId | string, text: stri
       vin: base.vin || (inText.includes(normPn(vin)) && vin.length === 17 ? vin : ""),
       partDescription: d.partDescription?.trim() ?? "",
       searchTerms: dedupe((d.searchTerms ?? []).map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 3)).slice(0, 8),
+      city: d.city?.trim().slice(0, 80) ?? "",
+      condition: d.condition === "new" || d.condition === "used" ? d.condition : "",
       note: "",
       costUsd: r.costUsd,
     };

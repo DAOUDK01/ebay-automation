@@ -28,9 +28,14 @@ const watiSettingsSchema = new Schema(
     team: { type: [String], default: [] },
     /** red leads (nobody has the part) go to this person automatically ("" = nobody) */
     unavailableAssignee: { type: String, default: "" },
+    /** share new customers out between the team, one each in turn */
+    autoAssign: { type: Boolean, default: false },
+    assignCount: { type: Number, default: 0 },
     /** read part numbers with Claude when a message has none in a recognizable form */
     useClaude: { type: Boolean, default: true },
     lastWebhookAt: { type: Date, default: null },
+    /** the last agent reply WATI told us about (null = that event isn't switched on in WATI) */
+    lastReplyAt: { type: Date, default: null },
     lastError: { type: String, default: "" },
   },
   { timestamps: true },
@@ -78,6 +83,13 @@ const leadSchema = new Schema(
       year: { type: String, default: "" },
       vin: { type: String, default: "" },
     },
+    /** where they are or want it delivered, and new / used, when they said */
+    city: { type: String, default: "" },
+    condition: { type: String, default: "" },
+    /** the ad or post they came from */
+    adSource: { type: String, default: "" },
+    /** when its customer record was last filled from it (null = to do) */
+    crmAt: { type: Date, default: null },
     /** English words to find the part in listing titles ("headlight", "head lamp") */
     searchTerms: { type: [String], default: [] },
     /** the AI's inventory check: verdict, a sentence for the team, the listings / vendor rows that may be it */
@@ -111,6 +123,7 @@ const leadSchema = new Schema(
 leadSchema.index({ userId: 1, lastMessageAt: -1 });
 leadSchema.index({ userId: 1, waId: 1, status: 1 });
 leadSchema.index({ analyzeAfter: 1 });
+leadSchema.index({ crmAt: 1, lastMessageAt: 1 });
 export const Lead = model("Lead", leadSchema);
 
 const leadMessageSchema = new Schema(

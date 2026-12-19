@@ -2,6 +2,8 @@ import { createApp } from "./app";
 import { env } from "./config/env";
 import { connectDb } from "./db";
 import { logger } from "./lib/logger";
+import { enrichImported } from "./customers/import";
+import { syncDueLeads } from "./customers/link";
 import { analyzeDueLeads } from "./leads/process";
 
 async function main() {
@@ -22,6 +24,16 @@ async function main() {
       .catch((e) => logger.warn(`lead analysis: ${e?.message ?? e}`))
       .finally(() => (busy = false));
   }, 15_000).unref();
+  // customer records: leads not in the CRM yet, and imported ones whose messages the AI should read
+  let filling = false;
+  setInterval(() => {
+    if (filling) return;
+    filling = true;
+    syncDueLeads()
+      .then(() => enrichImported())
+      .catch((e) => logger.warn(`customer records: ${e?.message ?? e}`))
+      .finally(() => (filling = false));
+  }, 20_000).unref();
 }
 
 main().catch((e) => {

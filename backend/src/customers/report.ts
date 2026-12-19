@@ -4,14 +4,9 @@
  */
 import type { Types } from "mongoose";
 import { Lead, WatiSettings } from "../leads/models";
-import { Quote } from "../quotes/models";
-import { phoneKey, today, who } from "./link";
+import { today, who } from "./link";
 import { Customer, STAGES } from "./models";
-
-type Money = Record<string, number>;
-const add = (m: Money, v: { amount: number; currency: string } | null) => {
-  if (v) m[v.currency] = Math.round(((m[v.currency] ?? 0) + v.amount) * 100) / 100;
-};
+import { addMoney as add, dealValues, type Money } from "./value";
 
 export interface AgentRow {
   /** "" = not assigned to anybody */
@@ -37,7 +32,7 @@ export async function teamReport(userId: Types.ObjectId, day: string) {
   const now = today();
   const inDay = { $gte: from, $lt: to };
   const noAgent: Record<string, any> = { userId, status: { $nin: ["won", "lost"] }, assignee: "" };
-  const [open, addedRows, dayRows, quotes, st, unassignedCount, unassigned]: any[] = await Promise.all([
+  const [open, addedRows, dayRows, valueOf, st, unassignedCount, unassigned]: any[] = await Promise.all([
     Customer.find({ userId, stage: { $nin: ["customer", "lost"] } }).select("-activities -notes").lean(),
     Customer.find({ userId, createdAt: inDay }).select("assignee").lean(),
     Customer.aggregate([
@@ -49,19 +44,11 @@ export async function teamReport(userId: Types.ObjectId, day: string) {
         },
       },
     ]),
-    Quote.find({ userId, status: { $ne: "cancelled" }, total: { $gt: 0 } }).select("customerId customer.phone currency total").sort({ createdAt: -1 }).limit(5000).lean(),
-    WatiSettings.findOne({ userId }).select("team").lean(),
+    dealValues(userId),
+    WatiSettings.findOne({ userId }).select("team autoAssign lastReplyAt").lean(),
     Lead.countDocuments(noAgent),
     Lead.find(noAgent).select("name waId vehicle partDescription partNumbers lastMessage availability lastMessageAt").sort({ lastMessageAt: -1 }).limit(50).lean(),
   ]);
-
-  // what a deal is worth: the amount the agent entered, else the customer's newest quotation
-  const quoteOf = new Map<string, { amount: number; currency: string }>();
-  for (const q of quotes) {
-    const key = q.customerId ? String(q.customerId) : phoneKey(q.customer?.phone ?? "");
-    if (key && !quoteOf.has(key)) quoteOf.set(key, { amount: q.total, currency: q.currency });
-  }
-  const valueOf = (c: any) => (c.dealValue > 0 ? { amount: c.dealValue, currency: "AED" } : quoteOf.get(String(c._id)) ?? (c.phoneKey ? quoteOf.get(c.phoneKey) : undefined) ?? null);
 
   const agents = new Map<string, AgentRow>();
   const agent = (name: string) => {
@@ -122,6 +109,9 @@ export async function teamReport(userId: Types.ObjectId, day: string) {
     day,
     today: now,
     team: st?.team ?? [],
+    autoAssign: !!st?.autoAssign,
+    /** agents' WhatsApp replies are counted by themselves */
+    countsReplies: !!st?.lastReplyAt,
     totals: {
       closing: sum("closing"), closingValue: sumMoney("closingValue"), quoted: sum("quoted"), open: sum("open"), overdue: sum("overdue"),
       contacts: sum("contacts"), won: sum("won"), wonValue: sumMoney("wonValue"), lost: sum("lost"),

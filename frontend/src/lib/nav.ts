@@ -95,7 +95,7 @@ export const GLOBAL_NAV: NavItem[] = [
   { label: "All stores", icon: Store, path: "/stores" },
   { label: "Master Inventory", icon: Warehouse, path: "/inventory", description: "Stock and fitment across all accounts and vendors" },
   { label: "Leads", icon: Inbox, path: "/leads", description: "WhatsApp part requests, read by AI and checked against our stock" },
-  { label: "Customers", icon: Users, path: "/customers", description: "The team's day: deals close to winning, who handles them, and every customer" },
+  { label: "CRM", icon: Users, path: "/customers", description: "Every lead and customer: team progress, pipeline, follow-ups and reports" },
   { label: "Quotations", icon: FileText, path: "/quotes", description: "Quotations and tax invoices for customers" },
 ];
 

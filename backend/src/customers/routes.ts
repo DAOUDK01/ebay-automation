@@ -1,11 +1,14 @@
 /** /api/customers: potential and existing customers, their cars, follow-ups and contact history. */
-import { Router, type Request } from "express";
+import express, { Router, type Request } from "express";
 import { Types } from "mongoose";
 import { z } from "zod";
-import { Lead } from "../leads/models";
+import { AVAILABILITY, Lead, LeadMessage, WatiSettings } from "../leads/models";
 import { HttpError, parseBody } from "../middleware/error";
 import { User } from "../models/User";
 import { Quote } from "../quotes/models";
+import { followUps, OPEN, pipeline, stats, WAITING } from "./crm";
+import { DETAILS, PART_CATEGORIES } from "./fill";
+import { importZoho } from "./import";
 import { customerFromLead, moveStage, phoneKey, phoneRegex, saveUnique, today, who } from "./link";
 import { ACTIVITY_TYPES, Customer, CUSTOMER_TYPES, INTERESTS, isFinal, SOURCES, STAGES } from "./models";
 import { teamReport } from "./report";
@@ -40,8 +43,11 @@ const body = z
     closeOn: day,
     interest: z.enum(INTERESTS),
     lookingFor: text(1000),
+    partCategory: z.enum(["", ...PART_CATEGORIES]),
+    partSide: text(60),
+    partCondition: z.enum(["", "new", "used"]),
     vehicles: z
-      .array(z.object({ make: text(60), model: text(60), year: text(4), vin: text(17).transform((v) => v.toUpperCase()), notes: text(200) }).partial())
+      .array(z.object({ make: text(60), model: text(60), year: text(4), vin: text(17).transform((v) => v.toUpperCase()), notes: text(200), leadId: text(24) }).partial())
       .max(50),
     tags: z.array(text(40).min(1)).max(20),
     assignee: text(60),
@@ -74,6 +80,20 @@ const publicCustomer = (c: any) => ({
   closeOn: c.closeOn ?? "",
   interest: c.interest,
   lookingFor: c.lookingFor,
+  partCategory: c.partCategory ?? "",
+  partSide: c.partSide ?? "",
+  partCondition: c.partCondition ?? "",
+  availability: c.availability ?? "",
+  stockNote: c.stockNote ?? "",
+  adSource: c.adSource ?? "",
+  firstMessage: c.firstMessage ?? "",
+  lastMessage: c.lastMessage ?? "",
+  lastInboundAt: c.lastInboundAt ?? null,
+  messages: c.messages ?? 0,
+  chatLink: c.chatLink ?? "",
+  missing: c.missing ?? [],
+  /** the AI is going to read their imported messages */
+  reading: !!c.enrichAfter,
   vehicles: c.vehicles ?? [],
   tags: c.tags ?? [],
   assignee: c.assignee,
@@ -104,6 +124,15 @@ function listFilter(req: Request) {
   pick("type", CUSTOMER_TYPES);
   pick("source", SOURCES);
   pick("interest", INTERESTS);
+  pick("partCategory", PART_CATEGORIES);
+  pick("availability", AVAILABILITY);
+  const lacks = String(req.query.missing ?? "");
+  if (lacks === "any") filter["missing.0"] = { $exists: true };
+  else if ((DETAILS as readonly string[]).includes(lacks)) filter.missing = lacks;
+  if (req.query.waiting === "1") {
+    Object.assign(filter, WAITING);
+    filter.stage ??= OPEN;
+  }
   const assignee = String(req.query.assignee ?? "");
   if (assignee) filter.assignee = assignee === "-" ? "" : assignee;
   if (req.query.due === "1") {
@@ -149,6 +178,14 @@ const CSV: [string, (c: any) => unknown][] = [
   ["Deal value (AED)", (c) => c.dealValue || ""],
   ["Expected to close", (c) => c.closeOn],
   ["Looking for", (c) => c.lookingFor],
+  ["Part type", (c) => c.partCategory],
+  ["Side", (c) => c.partSide],
+  ["New or used", (c) => c.partCondition],
+  ["Stock", (c) => c.availability],
+  ["Details missing", (c) => (c.missing ?? []).join("; ")],
+  ["First message", (c) => c.firstMessage],
+  ["Last message", (c) => c.lastMessage],
+  ["Ad", (c) => c.adSource],
   ["Vehicles", (c) => (c.vehicles ?? []).map((v: any) => [v.year, v.make, v.model, v.vin].filter(Boolean).join(" ")).join("; ")],
   ["Tags", (c) => (c.tags ?? []).join("; ")],
   ["Assigned to", (c) => c.assignee],
@@ -159,8 +196,65 @@ const CSV: [string, (c: any) => unknown][] = [
   ["Added", (c) => isoDay(c.createdAt)],
 ];
 
+/** ?assignee=Ali, "-" = nobody's, none = everybody's */
+const agentOf = (req: Request) => (req.query.assignee ? (req.query.assignee === "-" ? "" : String(req.query.assignee).slice(0, 60)) : null);
+
+/** a car corrected here is corrected on the lead it was read from too (the AI leaves it alone then), and its stock check runs again */
+async function correctLeadCar(userId: Types.ObjectId, v: { leadId?: string; make?: string; model?: string; year?: string; vin?: string }) {
+  const lead: any = await Lead.findOne({ _id: oid(v.leadId, "Lead"), userId });
+  if (!lead) return;
+  const changed = (["make", "model", "year", "vin"] as const).filter((k) => (v[k] ?? "") !== (lead.car?.[k] ?? ""));
+  if (!changed.length) return;
+  for (const k of changed) lead.set(`car.${k}`, v[k] ?? "");
+  lead.edited = [...new Set([...(lead.edited ?? []), ...changed])];
+  lead.vehicle = [v.year, v.make, v.model].filter(Boolean).join(" ");
+  lead.analyzeAfter = new Date();
+  await lead.save();
+}
+
 export function customersRouter() {
   const r = Router();
+
+  r.get("/pipeline", async (req, res) => {
+    const agent = agentOf(req);
+    res.json(await pipeline(uid(req), agent === null ? {} : { assignee: agent }));
+  });
+
+  r.get("/followups", async (req, res) => {
+    res.json(await followUps(uid(req), agentOf(req)));
+  });
+
+  r.get("/stats", async (req, res) => {
+    const days = Number(req.query.days);
+    res.json(await stats(uid(req), [7, 30, 90].includes(days) ? days : 30));
+  });
+
+  /** a Zoho leads export; without ?apply=1 it only says what would happen */
+  r.post("/import", express.raw({ type: () => true, limit: 25 * 1024 * 1024 }), async (req, res) => {
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (!buf.length) throw new HttpError(400, "The file is empty");
+    const name = String(req.query.name ?? "leads.csv").slice(0, 200);
+    res.json(await importZoho(uid(req), name, buf, { apply: req.query.apply === "1", ai: req.query.ai === "1", createdBy: "Zoho import" }));
+  });
+
+  /** give customers to an agent, or share them equally between several: ids, or everybody the filters (?...) find */
+  r.post("/assign", async (req, res) => {
+    const b = parseBody(
+      z.object({ ids: z.array(z.string()).max(500).optional(), all: z.literal(true).optional(), agents: z.array(text(60).min(1)).min(1, "choose an agent").max(50) }),
+      req.body,
+    );
+    if (!b.ids?.length && !b.all) throw new HttpError(400, "Choose customers first");
+    const userId = uid(req);
+    const filter = b.all ? listFilter(req) : { _id: { $in: b.ids!.map((x) => oid(x)) }, userId };
+    const rows: any[] = await Customer.find(filter).select("leadId").sort({ createdAt: -1 }).limit(20_000).lean();
+    const agents = [...new Set(b.agents)];
+    for (const [i, assignee] of agents.entries()) {
+      const mine = rows.filter((_, n) => n % agents.length === i);
+      await Customer.updateMany({ _id: { $in: mine.map((c) => c._id) }, userId }, { $set: { assignee } });
+      await Lead.updateMany({ _id: { $in: mine.map((c) => c.leadId).filter(Boolean) }, userId }, { $set: { assignee } });
+    }
+    res.json({ assigned: rows.length });
+  });
 
   r.get("/", async (req, res) => {
     const filter = listFilter(req);
@@ -168,7 +262,7 @@ export function customersRouter() {
     const page = Math.max(1, Math.min(1000, Number(req.query.page) || 1));
     const sort: Record<string, 1 | -1> = req.query.due === "1" ? { followUpOn: 1, _id: 1 } : { updatedAt: -1, _id: 1 };
     const [rows, total, stages, due] = await Promise.all([
-      Customer.find(filter).select("-activities").sort(sort).skip((page - 1) * 50).limit(50).lean(),
+      Customer.find(filter).select("-activities -importedText").sort(sort).skip((page - 1) * 50).limit(50).lean(),
       Customer.countDocuments(filter),
       Customer.aggregate([{ $match: { userId } }, { $group: { _id: "$stage", n: { $sum: 1 } } }]),
       Customer.countDocuments({ userId, followUpOn: { $gt: "", $lte: today() }, stage: { $ne: "lost" } }),
@@ -178,7 +272,7 @@ export function customersRouter() {
 
   /** the list as a spreadsheet (same filters) */
   r.get("/export.csv", async (req, res) => {
-    const rows = await Customer.find(listFilter(req)).select("-activities").sort({ updatedAt: -1 }).limit(20_000).lean();
+    const rows = await Customer.find(listFilter(req)).select("-activities -importedText").sort({ updatedAt: -1 }).limit(20_000).lean();
     const lines = [CSV.map(([h]) => h), ...rows.map((c) => CSV.map(([, get]) => get(c)))].map((cells) => cells.map(csvCell).join(","));
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="customers-${today()}.csv"`);
@@ -202,7 +296,7 @@ export function customersRouter() {
   r.post("/", async (req, res) => {
     const { stage, ...b } = parseBody(body, req.body ?? {});
     if (!b.name && !b.phone && !b.company) throw new HttpError(400, "Enter at least a name, a company or a phone number");
-    const c = new Customer({ ...b, userId: uid(req), phoneKey: phoneKey(b.phone ?? ""), createdBy: await myName(req) });
+    const c = new Customer({ ...b, interestBy: b.interest && b.interest !== "warm" ? "hand" : "auto", userId: uid(req), phoneKey: phoneKey(b.phone ?? ""), createdBy: await myName(req) });
     if (stage) moveStage(c, stage, c.assignee);
     if (stage === "lost") c.lostReason = b.lostReason ?? "";
     await saveUnique(c);
@@ -247,7 +341,7 @@ export function customersRouter() {
     const [leads, quotes]: [any[], any[]] = await Promise.all([
       byPhone
         ? Lead.find({ userId, waId: phoneRegex(key) })
-            .select("waId status availability vehicle partDescription partNumbers lastMessage lastMessageAt")
+            .select("waId conversationId status availability vehicle partDescription partNumbers lastMessage lastMessageAt")
             .sort({ lastMessageAt: -1 })
             .limit(100)
             .lean()
@@ -259,16 +353,25 @@ export function customersRouter() {
         .lean(),
     ]);
     const mine = quotes.filter((q) => (q.customerId ? String(q.customerId) === String(c._id) : phoneKey(q.customer?.phone ?? "") === key));
+    const own = leads.filter((l) => phoneKey(l.waId) === key);
+    const [messages, st] = await Promise.all([
+      own.length ? LeadMessage.find({ leadId: { $in: own.map((l) => l._id) }, direction: "in" }).select("text type at").sort({ at: -1, _id: -1 }).limit(50).lean() : [],
+      WatiSettings.findOne({ userId }).select("endpoint").lean(),
+    ]);
+    const account = /\/(\d{4,})\/?$/.exec(st?.endpoint ?? "")?.[1];
+    const chat = own.find((l) => l.conversationId)?.conversationId;
     const bought: Record<string, number> = {};
     for (const q of mine) if (q.status === "paid") bought[q.currency] = (bought[q.currency] ?? 0) + (q.total ?? 0);
     res.json({
-      customer: publicCustomer(c),
-      leads: leads
-        .filter((l) => phoneKey(l.waId) === key)
-        .map((l) => ({
+      customer: { ...publicCustomer(c), chatLink: account && chat ? `https://live.wati.io/${account}/teamInbox/${chat}` : c.chatLink },
+      /** what they wrote, oldest first (imported customers: without times) */
+      messages: messages.length
+        ? messages.reverse().map((m) => ({ text: m.text || `[${m.type}]`, at: m.at as Date | null }))
+        : c.importedText.split("\n").filter(Boolean).map((t) => ({ text: t, at: null })),
+      leads: own.map((l) => ({
           id: String(l._id), status: l.status, availability: l.availability, vehicle: l.vehicle,
           request: l.partDescription || l.partNumbers?.join(", ") || l.lastMessage, at: l.lastMessageAt,
-        })),
+      })),
       quotes: mine.map((q) => ({
         id: String(q._id), number: q.number, invoiceNumber: q.invoiceNumber, status: q.status, currency: q.currency, total: q.total,
         firstItem: q.items?.[0]?.description ?? "", createdAt: q.createdAt,
@@ -282,12 +385,14 @@ export function customersRouter() {
   r.patch("/:id", async (req, res) => {
     const c = await customerOf(req);
     const { stage, ...b } = parseBody(body, req.body);
+    if (b.interest && b.interest !== c.interest) c.interestBy = "hand";
     c.set(b);
     if (b.phone !== undefined) c.phoneKey = phoneKey(b.phone);
     if (stage) moveStage(c, stage, c.assignee);
     if (c.stage !== "lost") c.lostReason = "";
     if (!c.name && !c.phone && !c.company) throw new HttpError(400, "Keep at least a name, a company or a phone number");
     await saveUnique(c);
+    for (const v of b.vehicles ?? []) if (v.leadId) await correctLeadCar(uid(req), v);
     // the lead they came from follows: its agent, and won / lost
     if (c.leadId && (b.assignee !== undefined || (stage && isFinal(stage)))) {
       const set = { ...(b.assignee !== undefined ? { assignee: c.assignee } : {}), ...(stage && isFinal(stage) ? { status: stage === "lost" ? "lost" : "won" } : {}) };

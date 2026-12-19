@@ -5,7 +5,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import useSWR from "swr";
 import { Alert, Button } from "@/components/ui";
 import { api, fetcher } from "@/lib/api";
-import { emptyCar, INTERESTS, SOURCES, STAGES, TYPES, type CustomerCar, type CustomerFields } from "@/lib/customers";
+import { CONDITIONS, emptyCar, INTERESTS, LOST_REASONS, PART_CATEGORIES, SOURCES, STAGES, TYPES, type CustomerCar, type CustomerFields } from "@/lib/customers";
 import type { LeadSettings } from "@/lib/leads";
 
 /** the team's names, kept in Leads > WATI & team */
@@ -126,6 +126,11 @@ export function CustomerForm({
         <Field label="Parts they want or usually buy">
           <textarea className="input" rows={2} maxLength={1000} placeholder="e.g. front bumper and left headlight, used original" value={f.lookingFor} onChange={(e) => set({ lookingFor: e.target.value })} />
         </Field>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {select("partCategory", "Kind of part", [{ key: "", label: "Not known" }, ...PART_CATEGORIES])}
+          {input("partSide", "Side", { placeholder: "e.g. front right", maxLength: 60 })}
+          {select("partCondition", "New or used", [{ key: "", label: "Not said" }, ...CONDITIONS])}
+        </div>
         <div className="mt-3 space-y-2">
           <span className="label">Their vehicles</span>
           {f.vehicles.map((v, i) => (
@@ -157,10 +162,15 @@ export function CustomerForm({
           {input("closeOn", "Expected to close on", { type: "date" })}
           {input("followUpOn", "Follow up on", { type: "date" })}
           {input("followUpNote", "Follow-up reminder", { placeholder: "e.g. send the price", maxLength: 300 })}
-          {f.stage === "lost" && input("lostReason", "Why lost", { placeholder: "e.g. price too high", maxLength: 300 }, "sm:col-span-2 lg:col-span-3")}
+          {f.stage === "lost" && input("lostReason", "Why lost", { placeholder: "e.g. price too high", maxLength: 300, list: "lost-reasons" }, "sm:col-span-2 lg:col-span-3")}
         </div>
       </Group>
 
+      <datalist id="lost-reasons">
+        {LOST_REASONS.map((r) => (
+          <option key={r} value={r} />
+        ))}
+      </datalist>
       <Group title="Address and billing">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {input("city", "City / emirate", { maxLength: 80 })}
