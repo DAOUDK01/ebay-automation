@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { AgentFilter, Heat } from "@/components/customers/bits";
 import { useTeam } from "@/components/customers/CustomerForm";
+import { CallButton } from "@/components/phone/CallButton";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, cx, Empty, SkeletonTable } from "@/components/ui";
 import { api, fetcher, timeAgo } from "@/lib/api";
@@ -47,6 +48,7 @@ export default function FollowUpsPage() {
       </div>
       <div className="text-xs">{when}</div>
       <div className="flex gap-1">
+        <CallButton number={c.phone} name={c.name} />
         {planned && (
           <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => plan(c, "")}>
             <Check className="h-3.5 w-3.5" /> Done

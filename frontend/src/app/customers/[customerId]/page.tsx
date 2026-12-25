@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, CalendarClock, FileText, MessageCircle, Pencil, Phone, Trash2 } from "lucide-react";
+import { ArrowLeft, CalendarClock, FileText, MessageCircle, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
@@ -7,6 +7,7 @@ import useSWR from "swr";
 import { confirmDialog } from "@/components/confirm";
 import { AskDetails, Filled, Heat, LostDialog } from "@/components/customers/bits";
 import { CustomerForm, useTeam } from "@/components/customers/CustomerForm";
+import { CallButton } from "@/components/phone/CallButton";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, cx, Loading } from "@/components/ui";
 import { api, dateTime, fetcher, timeAgo } from "@/lib/api";
@@ -133,9 +134,7 @@ export default function CustomerDetailPage() {
               <a className={linkButton} href={c.chatLink || `https://wa.me/${c.waNumber}`} target="_blank" rel="noreferrer">
                 <MessageCircle className="h-4 w-4 text-emerald-600" /> {c.chatLink ? "Chat in WATI" : "WhatsApp"}
               </a>
-              <a className={linkButton} href={`tel:+${c.waNumber}`}>
-                <Phone className="h-4 w-4" /> Call
-              </a>
+              {c.doNotCall ? <Badge color="red">Do not call</Badge> : <CallButton number={c.phone} name={nameOf(c)} label="Call" />}
             </>
           )}
           <Button variant="secondary" onClick={() => setEditing(true)}>

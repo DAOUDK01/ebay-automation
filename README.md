@@ -1,4 +1,4 @@
-# Listing Optimizer ” AI eBay listing optimization
+# PartsBazar360 Hub: eBay stores, stock, vendors, leads, CRM, calls and quotations
 
 A web app that works through an eBay store **in batches**. For each listing it:
 

@@ -50,6 +50,8 @@ const customerSchema = new Schema(
     /** digits with the country code ("971564974989"): one customer per number */
     phoneKey: { type: String, default: "" },
     otherPhone: { type: String, default: "" },
+    /** they asked us not to call: the dialer refuses */
+    doNotCall: { type: Boolean, default: false },
     email: { type: String, default: "" },
     language: { type: String, default: "" },
     country: { type: String, default: "" },

@@ -109,6 +109,9 @@ export function CustomerForm({
           {select("type", "Type of customer", TYPES)}
           {input("email", "Email", { type: "email", maxLength: 120 })}
         </div>
+        <label className="mt-3 inline-flex items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={f.doNotCall} onChange={(e) => set({ doNotCall: e.target.checked })} /> Do not call (they asked us not to)
+        </label>
         {known && (
           <div className="mt-3">
             <Alert kind="warning">

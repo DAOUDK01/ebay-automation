@@ -43,10 +43,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             LO
           </div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-            {mode === "login" ? "Sign in to Listing Optimizer" : "Create your account"}
+            {mode === "login" ? "Sign in to PartsBazar360 Hub" : "Create your account"}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            {mode === "login" ? "Manage your eBay stores, listings and stock in one place." : "Set up access to Listing Optimizer."}
+            {mode === "login" ? "Your stores, stock, leads, customers and calls in one place." : "Set up access to PartsBazar360 Hub."}
           </p>
         </div>
         <form onSubmit={submit} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xl shadow-slate-900/5 sm:p-7">

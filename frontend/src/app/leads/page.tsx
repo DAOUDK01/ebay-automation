@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import useSWR from "swr";
 import { confirmDialog } from "@/components/confirm";
+import { CallButton } from "@/components/phone/CallButton";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, Empty, Pagination, Spinner, cx } from "@/components/ui";
 import { api, dateTime, fetcher, money, timeAgo } from "@/lib/api";
@@ -302,6 +303,7 @@ function LeadDetail({ id, team, onChanged, onClose }: { id: string; team: string
               <MessageCircle className="h-4 w-4" /> Open chat in WATI
             </a>
           )}
+          {l.waId && <CallButton number={`+${l.waId}`} name={who(l)} />}
           <Button
             size="sm"
             variant="secondary"

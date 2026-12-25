@@ -55,7 +55,7 @@ export function AppShell({ children, header, actions }: { children: ReactNode; h
           </div>
         ) : (
           <>
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-xs font-bold text-white shadow-sm">LO</span>
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-xs font-bold text-white shadow-sm">PB</span>
             <Spinner className="h-4 w-4" />
           </>
         )}
