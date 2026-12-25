@@ -129,6 +129,8 @@ export interface CustomerFields {
   type: string;
   phone: string;
   otherPhone: string;
+  /** they asked us not to call */
+  doNotCall: boolean;
   email: string;
   language: string;
   country: string;
@@ -311,7 +313,7 @@ export interface TeamReport {
 }
 
 export const emptyCustomer = (): CustomerFields => ({
-  name: "", company: "", type: "individual", phone: "", otherPhone: "", email: "", language: "", country: "United Arab Emirates", city: "", address: "", trn: "",
+  name: "", company: "", type: "individual", phone: "", otherPhone: "", doNotCall: false, email: "", language: "", country: "United Arab Emirates", city: "", address: "", trn: "",
   source: "whatsapp", stage: "new", lostReason: "", dealValue: 0, closeOn: "", interest: "warm", lookingFor: "", partCategory: "", partSide: "", partCondition: "", vehicles: [], tags: [], assignee: "", followUpOn: "", followUpNote: "", notes: "",
 });
 

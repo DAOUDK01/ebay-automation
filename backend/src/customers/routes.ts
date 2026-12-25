@@ -30,6 +30,7 @@ const body = z
     type: z.enum(CUSTOMER_TYPES),
     phone: text(40),
     otherPhone: text(40),
+    doNotCall: z.boolean(),
     email: text(120),
     language: text(40),
     country: text(60),
@@ -66,6 +67,7 @@ const publicCustomer = (c: any) => ({
   /** for wa.me links */
   waNumber: c.phoneKey,
   otherPhone: c.otherPhone,
+  doNotCall: !!c.doNotCall,
   email: c.email,
   language: c.language,
   country: c.country,
@@ -166,6 +168,7 @@ const CSV: [string, (c: any) => unknown][] = [
   ["Type", (c) => c.type],
   ["Phone", (c) => c.phone],
   ["Other phone", (c) => c.otherPhone],
+  ["Do not call", (c) => (c.doNotCall ? "yes" : "")],
   ["Email", (c) => c.email],
   ["Language", (c) => c.language],
   ["Country", (c) => c.country],

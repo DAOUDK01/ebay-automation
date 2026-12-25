@@ -44,9 +44,9 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
         <div className={cx("flex h-14 shrink-0 items-center gap-2 border-b border-white/10", mini ? "justify-center px-2" : "px-4")}>
           <Link href="/stores" className="flex min-w-0 items-center gap-2">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 text-xs font-bold text-white shadow-sm ring-1 ring-inset ring-white/10">
-              LO
+              PB
             </span>
-            {!mini && <span className="truncate text-sm font-semibold tracking-tight text-white">Listing Optimizer</span>}
+            {!mini && <span className="truncate text-sm font-semibold tracking-tight text-white">PartsBazar360 Hub</span>}
           </Link>
           {isMobile ? (
             <button onClick={onCloseMobile} className="ml-auto rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Close menu">

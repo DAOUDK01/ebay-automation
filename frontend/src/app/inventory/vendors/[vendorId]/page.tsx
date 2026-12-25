@@ -8,9 +8,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { confirmDialog } from "@/components/confirm";
 import { ImportWizard } from "@/components/master/ImportWizard";
+import { CallButton } from "@/components/phone/CallButton";
+import { CallList } from "@/components/phone/CallList";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, Empty, Loading, SkeletonTable, Table, cx } from "@/components/ui";
 import { api, dateTime, fetcher, money, timeAgo } from "@/lib/api";
+import { phonesIn, type CallRecord } from "@/lib/calls";
 import { qtyText, uploadFile, type ImportPreview, type ImportResult, type Vendor, type VendorItem, type VendorSheet } from "@/lib/master";
 
 const n = (count: number, word: string) => `${count.toLocaleString()} ${word}${count === 1 ? "" : "s"}`;
@@ -54,6 +57,19 @@ function Drawer({ title, icon: Icon, onClose, children }: { title: string; icon:
         <div className="flex-1 overflow-y-auto p-5">{children}</div>
       </aside>
     </div>
+  );
+}
+
+/** calls with this vendor and its suppliers, newest first */
+function VendorCalls({ vendorId }: { vendorId: string }) {
+  const { data } = useSWR<{ calls: CallRecord[]; total: number }>(`/calls?vendorId=${vendorId}`, fetcher);
+  if (!data?.total) return null;
+  return (
+    <Card title={`Calls (${data.total})`} bodyClassName="p-0">
+      <div className="max-h-80 overflow-y-auto">
+        <CallList calls={data.calls} />
+      </div>
+    </Card>
   );
 }
 
@@ -141,6 +157,9 @@ export default function VendorPage() {
             )}
             {lastImport?.at && <span>updated {timeAgo(lastImport.at)}</span>}
             {v.contact && <span>{v.contact}</span>}
+            {phonesIn(v.contact).map((phone) => (
+              <CallButton key={phone} number={phone} name={`${v.name}, ${phone}`} />
+            ))}
             {failing > 0 && <Badge color="red">{failing} link{failing === 1 ? "" : "s"} failing</Badge>}
           </div>
         </div>
@@ -193,6 +212,8 @@ export default function VendorPage() {
       ) : (
         <StockCard version={itemsKey} vendor={v} sheets={sheets} sheetId={sheetFilter} onSheet={setSheetFilter} />
       )}
+
+      <VendorCalls vendorId={vendorId} />
 
       {panel === "history" && (
         <Drawer title="History & sheets" icon={History} onClose={() => setPanel("")}>
@@ -493,6 +514,9 @@ function SheetRow({
           </div>
         </div>
         <div className="flex items-center gap-1">
+          {phonesIn(sheet.contact ?? "").map((phone) => (
+            <CallButton key={phone} number={phone} name={`${sheet.name}, ${phone}`} />
+          ))}
           <input
             ref={input}
             type="file"

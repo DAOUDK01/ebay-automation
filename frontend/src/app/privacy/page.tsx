@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-export const metadata: Metadata = { title: "Privacy Policy – Listing Optimizer" };
+export const metadata: Metadata = { title: "Privacy Policy – PartsBazar360 Hub" };
 
 export default function PrivacyPage() {
   return (
     <main className="mx-auto max-w-3xl px-4 py-12 text-slate-700">
       <Link href="/login" className="text-sm text-brand-600">
-        ← Listing Optimizer
+        ← PartsBazar360 Hub
       </Link>
       <h1 className="mt-4 text-3xl font-semibold text-slate-900">Privacy Policy</h1>
       <p className="mt-2 text-sm text-slate-500">Last updated: November 2026</p>
@@ -16,7 +16,7 @@ export default function PrivacyPage() {
         <section>
           <h2 className="text-base font-semibold text-slate-900">What this app does</h2>
           <p>
-            Listing Optimizer helps eBay sellers improve their own listings (titles, item specifics, prices and parts
+            PartsBazar360 Hub helps eBay sellers improve their own listings (titles, item specifics, prices and parts
             compatibility). It is used by the store owner to manage their own eBay account.
           </p>
         </section>

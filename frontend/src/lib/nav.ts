@@ -12,6 +12,7 @@ import {
   Inbox,
   LayoutDashboard,
   MessageSquare,
+  Phone,
   Megaphone,
   Package,
   Settings,
@@ -53,7 +54,7 @@ export const STORE_NAV: NavSection[] = [
     items: [{ label: "Dashboard", icon: LayoutDashboard, path: "" }],
   },
   {
-    title: "Listing Optimizer",
+    title: "Listings",
     items: [
       { label: "Review & batches", icon: WandSparkles, path: "batches", description: "AI suggestions waiting for approval" },
       { label: "Listings", icon: Package, path: "listings", description: "All active listings and your costs" },
@@ -96,6 +97,7 @@ export const GLOBAL_NAV: NavItem[] = [
   { label: "Master Inventory", icon: Warehouse, path: "/inventory", description: "Stock and fitment across all accounts and vendors" },
   { label: "Leads", icon: Inbox, path: "/leads", description: "WhatsApp part requests, read by AI and checked against our stock" },
   { label: "CRM", icon: Users, path: "/customers", description: "Every lead and customer: team progress, pipeline, follow-ups and reports" },
+  { label: "Calls", icon: Phone, path: "/calls", description: "Call customers and vendors, and see every call the team made" },
   { label: "Quotations", icon: FileText, path: "/quotes", description: "Quotations and tax invoices for customers" },
 ];
 
