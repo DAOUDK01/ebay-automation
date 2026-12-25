@@ -2,7 +2,9 @@
 import type { Types } from "mongoose";
 import type { StoreDocument } from "../../models/Store";
 import type { Counts, SyncContext, SyncResult } from "../types";
-import { RENEWING_MS } from "../../lib/ebay/sellerList";
+import { SELLING_CAP } from "../../lib/ebay/sellerList";
+import { ListingRead } from "../../models/ListingRead";
+import { finishRead, readNextPart } from "../../services/listingRead";
 import { mergeLists, sellingList } from "./ebay";
 import { InventoryItem, InventorySettings, inventorySettings } from "./model";
 
@@ -38,8 +40,9 @@ export function tabFilter(storeId: Types.ObjectId, tab: Tab, threshold: number):
 export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
   const { store } = ctx;
   const t = ctx.clients.trading;
-  const startedAt = Date.now();
+  if (await ListingRead.exists({ storeId: store._id })) return syncLargeStore(ctx);
   const active = await sellingList(t, "ActiveList");
+  if (active.capped) return syncLargeStore(ctx);
   const unsold = await sellingList(t, "UnsoldList");
   const sold = await sellingList(t, "SoldList");
   // only a whole, consistent active list may tell us a listing is no longer live
@@ -75,8 +78,6 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
           storeId: store._id,
           status: "active",
           $or: [{ lastSyncedAt: { $lt: now } }, { lastSyncedAt: null }],
-          // due to renew around now: it may have moved to a date that was already read
-          ...(active.byEndDate ? { endTime: { $not: { $gte: new Date(startedAt - 3600_000), $lte: new Date(startedAt + RENEWING_MS) } } } : {}),
         },
         { $set: { status: "ended", quantityAvailable: 0 } },
       )
@@ -102,8 +103,53 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
     summary:
       `Inventory: ${read} active (${low} low/out of stock), ${unsold.rows.length} unsold, ${sold.rows.length} sold` +
       (gone?.modifiedCount ? `, ${gone.modifiedCount} ended` : "") +
-      (activeKnown ? "" : active.problem ? ` - ${active.problem}; nothing marked ended` : ` (${active.missing} listings changed while reading - ended ones are checked next time)`) +
+      (activeKnown ? "" : ` (${active.missing} listings changed while reading - ended ones are checked next time)`) +
       ` · ${calls} eBay calls`,
+  };
+}
+
+/**
+ * More than 25,000 active listings: one part of the daily full read, or its end (then also the unsold and sold lists).
+ * `nextAt` makes the next account sync carry on right away.
+ */
+async function syncLargeStore({ store, clients }: SyncContext): Promise<SyncResult> {
+  const part = await readNextPart(store, clients.trading);
+  const n = (x: number) => x.toLocaleString("en-US");
+  if (part.idle) {
+    return { nextAt: part.nextAt, summary: `Inventory: all ${n(part.read.lastTotal)} active listings read on ${part.read.finishedAt!.toISOString().slice(0, 16).replace("T", " ")} UTC; read again once a day` };
+  }
+  if (!part.allRead) {
+    const of = part.read.lastTotal ? ` of about ${n(part.read.lastTotal)}` : "";
+    return { nextAt: part.nextAt, summary: `Inventory: reading all active listings in parts - ${n(part.read.read)}${of} so far · ${part.calls} eBay calls` };
+  }
+  const t = clients.trading;
+  const unsold = await sellingList(t, "UnsoldList");
+  const sold = await sellingList(t, "SoldList");
+  const done = await finishRead(store, part.read);
+  // these lists only add detail to what isn't active: a sold listing can still have stock
+  const live = new Set<string>();
+  const rows = mergeLists([], unsold.rows, sold.rows);
+  for (let i = 0; i < rows.length; i += 5000) {
+    const ids = rows.slice(i, i + 5000).map((r) => r.itemId);
+    for (const x of await InventoryItem.find({ storeId: store._id, status: "active", itemId: { $in: ids } }).select("itemId").lean()) live.add(x.itemId);
+  }
+  const ended = rows.filter((r) => !live.has(r.itemId));
+  const now = new Date();
+  if (ended.length) {
+    await InventoryItem.bulkWrite(
+      ended.map((r) => ({ updateOne: { filter: { storeId: store._id, itemId: r.itemId }, update: { $set: { ...r, lastSyncedAt: now } }, upsert: true } })),
+    );
+  }
+  const total = part.read.lastTotal;
+  // small enough again for the normal sync
+  if (total < SELLING_CAP * 0.9) await ListingRead.deleteOne({ _id: part.read._id });
+  return {
+    nextAt: done.nextAt,
+    summary:
+      `Inventory: all ${n(total)} active listings read` +
+      (done.ended ? `, ${n(done.ended)} ended` : "") +
+      (done.unsure ? `, ${n(done.unsure)} not seen (checked again next time)` : "") +
+      ` · ${n(part.read.calls)} eBay calls`,
   };
 }
 

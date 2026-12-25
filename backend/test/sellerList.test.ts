@@ -7,14 +7,15 @@ import { after, before, test } from "node:test";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import { encrypt } from "../src/lib/crypto";
-import { endTimeSlices, readSellerList, RENEWING_MS } from "../src/lib/ebay/sellerList";
-import { TradingClient } from "../src/lib/ebay/trading";
-import { Listing } from "../src/models/Listing";
+import { endTimeSlices, readSlice, SPLIT_PAGES, type Slice } from "../src/lib/ebay/sellerList";
+import { EbayRateLimited } from "../src/lib/ebay/trading";
+import { ListingRead } from "../src/models/ListingRead";
+import { syncCatalog } from "../src/master/catalog";
+import { ListingPart } from "../src/master/models";
+import { finishRead, readNextPart } from "../src/services/listingRead";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../src/models/Store";
 import { InventoryItem } from "../src/modules/inventory/model";
-import { syncInventory } from "../src/modules/inventory/service";
-import { syncListings } from "../src/services/pipeline";
-import { fakeTrading } from "./fakeTrading";
+import { bigSeller, catalog, DAY, START } from "./bigSeller";
 
 let mongo: MongoMemoryServer;
 before(async () => {
@@ -26,47 +27,15 @@ after(async () => {
   await mongo.stop();
 });
 
-const DAY = 86_400_000;
-const N = 26_000;
-const START = Date.now();
-/** id -> end time: spread over the next 31 days, like monthly renewals */
-const catalog = Array.from({ length: N }, (_, i) => ({ id: String(100_000 + i), end: START + 60_000 + Math.floor((i / N) * 31 * DAY) }));
-
-const item = (id: string, end: number, status = "Active") =>
-  `<Item><ItemID>${id}</ItemID><Title>Part ${id}</Title><SKU>S${id}</SKU><Quantity>3</Quantity><ListingType>FixedPriceItem</ListingType><WatchCount>2</WatchCount>` +
-  `<SellingStatus><CurrentPrice currencyID="USD">10.5</CurrentPrice><QuantitySold>1</QuantitySold><ListingStatus>${status}</ListingStatus></SellingStatus>` +
-  `<PictureDetails><PictureURL>https://img/${id}.jpg</PictureURL><PictureURL>https://img/b.jpg</PictureURL></PictureDetails>` +
-  `<ListingDetails><EndTime>${new Date(end).toISOString()}</EndTime></ListingDetails></Item>`;
-
-function bigSeller(o: { listings?: typeof catalog; extra?: string; emptyPage?: boolean; uncounted?: number; repeat?: boolean; noPages?: boolean; inflate?: number } = {}) {
-  const listings = o.listings ?? catalog;
-  return fakeTrading({
-    GetMyeBaySelling: (xml) =>
-      xml.includes("<ActiveList>")
-        ? `<ActiveList><ItemArray>${listings.slice(0, 25_000).slice((Number(/<PageNumber>(\d+)</.exec(xml)![1]) - 1) * 200, Number(/<PageNumber>(\d+)</.exec(xml)![1]) * 200).map((l) => item(l.id, l.end)).join("")}</ItemArray><PaginationResult><TotalNumberOfPages>125</TotalNumberOfPages><TotalNumberOfEntries>25000</TotalNumberOfEntries></PaginationResult></ActiveList>`
-        : "",
-    GetSellerList: (xml) => {
-      const at = (tag: string) => Date.parse(new RegExp(`<${tag}>([^<]+)<`).exec(xml)![1]);
-      const page = Number(/<PageNumber>(\d+)</.exec(xml)![1]);
-      const [from, to] = [at("EndTimeFrom"), at("EndTimeTo")];
-      assert.ok(to - from < 120 * DAY, "eBay refuses 120 days or more");
-      const rows = listings.filter((l) => l.end >= from && l.end < to);
-      const pages = Math.ceil(rows.length / 200);
-      const first = from > START && from < START + DAY; // the slice after the about-to-renew one
-      const past = from < START;
-      const at1 = o.repeat ? 1 : page;
-      const body = o.emptyPage && page === 2 ? "" : rows.slice((at1 - 1) * 200, at1 * 200).map((l) => item(l.id, l.end)).join("");
-      return (
-        `<HasMoreItems>${page < pages}</HasMoreItems><ItemArray>${body}${past && page === 1 ? (o.extra ?? "") : ""}</ItemArray>` +
-        `<PaginationResult><TotalNumberOfPages>${o.noPages ? "" : pages * (o.inflate ?? 1)}</TotalNumberOfPages><TotalNumberOfEntries>${rows.length + (first ? (o.uncounted ?? 0) : 0)}</TotalNumberOfEntries></PaginationResult>`
-      );
-    },
-  });
-}
-
 const makeStore = (name: string) =>
   Store.create({ userId: new mongoose.Types.ObjectId(), ebayUserId: name, name, auth: { refreshTokenEnc: encrypt("rt"), scopes: [] }, settings: structuredClone(DEFAULT_SETTINGS) }) as Promise<StoreDocument>;
-const ctx = (store: StoreDocument, trading: any) => ({ store, clients: { trading } as any, cursor: null, lastSuccessAt: null, log: () => {} });
+const NO_LIMIT = { partMs: 1e9, partCalls: 1e9 };
+const later = (store: StoreDocument, ms: number) => ListingRead.updateOne({ storeId: store._id }, [{ $set: { startedAt: { $subtract: ["$startedAt", ms] } } }], { updatePipeline: true } as any);
+const status = async (store: StoreDocument, itemId: string) => (await InventoryItem.findOne({ storeId: store._id, itemId }).lean())?.status;
+const old = (store: StoreDocument, itemId: string) => ({ storeId: store._id, itemId, title: itemId, createdAt: new Date(START - 90 * DAY), lastSyncedAt: new Date(START - 2 * DAY) });
+
+/** 6,000 listings in two days: more pages than one slice may have */
+const dense = catalog.slice(0, 6000).map((l, i) => ({ ...l, end: START + 3 * 3600_000 + i * 25_000 }));
 
 test("end-date slices join up and stay under eBay's 120 days", () => {
   const s = endTimeSlices(START);
@@ -74,76 +43,108 @@ test("end-date slices join up and stay under eBay's 120 days", () => {
   assert.ok(s[0][0] < START && s.at(-1)![1] - START >= 100 * DAY && s.every(([a, b]) => b - a < 120 * DAY));
 });
 
-test("reads every listing once; just-ended ones are left out; asks only for the fields it uses", async () => {
-  const fake = bigSeller({ extra: item("9", START - 1000, "Completed") });
-  const r = await readSellerList(fake);
-  assert.deepEqual([r.items.length, r.complete, r.missing, r.problem], [N, true, 0, ""]);
-  const xml = fake.callsTo("GetSellerList")[0].xml;
-  assert.match(xml, /<OutputSelector>ItemArray\.Item\.Title<\/OutputSelector>/);
-  assert.doesNotMatch(xml, /Description/);
+test("one slice: a full one is split without gaps; a broken reply is never taken as the whole slice", async () => {
+  const day: Slice = [START, START + 32 * DAY];
+  const r = await readSlice(bigSeller(catalog), day);
+  assert.ok(r.split && r.split.length > 1 && r.split[0][0] === day[0] && r.split.at(-1)![1] === day[1]);
+  for (let i = 1; i < r.split!.length; i++) assert.equal(r.split![i][0], r.split![i - 1][1]);
+
+  const small: Slice = [START, START + 2 * DAY]; // ~1,700 listings, 9 pages
+  const count = catalog.filter((l) => l.end < small[1]).length;
+  const whole = await readSlice(bigSeller(catalog), small);
+  assert.deepEqual([!whole.split && whole.items.length, !whole.split && whole.missing], [count, 0]);
+  const on = (what: string, p: number) => bigSeller(catalog, { before: (_n, _f, page) => (page === p ? what : undefined) });
+  await assert.rejects(readSlice(on("empty", 2), small), /page 2 of \d+ came back empty/);
+  await assert.rejects(readSlice(on("empty", 1), small), /sent none/);
+  await assert.rejects(readSlice(on("repeat", 3), small), /page 3 of \d+ repeats/);
+  await assert.rejects(readSlice(on("nopages", 1), small), /didn't say how many pages/);
+  await assert.rejects(readSlice({ call: async () => ({}) } as any, small), /no listing count/);
+  // more than fits, all ending within a minute: refused, not read without an end
+  const crowded = Array.from({ length: 60_000 }, (_, i) => ({ id: String(i + 1), end: START + DAY }));
+  await assert.rejects(readSlice(bigSeller(crowded), [START + DAY - 30_000, START + DAY + 30_000]), /more than 250 pages/);
 });
 
-test("a read that breaks off, comes back too small, or can't be counted is never taken as the whole list", async () => {
-  const broken = await readSellerList(bigSeller({ emptyPage: true }));
-  assert.equal(broken.complete, false);
-  assert.match(broken.problem, /page 2 of \d+ came back empty/);
-  const small = await readSellerList(bigSeller({ listings: catalog.slice(0, 300) }));
-  assert.match(small.problem, /only 300 listings, but there are at least 25000/);
-  const uncounted = await readSellerList(bigSeller({ uncounted: 4 }));
-  assert.deepEqual([uncounted.complete, uncounted.missing], [true, 4]);
-  // eBay's own errors (e.g. the call limit) come through unchanged
-  await assert.rejects(readSellerList(fakeTrading({ GetSellerList: () => new Error("limit used up") })), /limit used up/);
+test("an error or eBay's call limit part-way: the read goes on where it stopped, nothing is ended", async () => {
+  const store = await makeStore("resume");
+  await InventoryItem.insertMany([{ ...old(store, "5"), status: "active", quantityAvailable: 1 }], { timestamps: false } as any);
+  let fail = true;
+  const ebay = bigSeller(dense, { before: (n) => (fail && n === 35 ? new EbayRateLimited("GetSellerList", "limit used up") : undefined) });
+  await assert.rejects(readNextPart(store, ebay as any, NO_LIMIT), EbayRateLimited);
+  const stopped = (await ListingRead.findOne({ storeId: store._id }))!;
+  assert.ok(stopped.read > 0 && stopped.slices.length > 0 && stopped.calls >= 35, "progress and calls are kept");
+  assert.equal(await status(store, "5"), "active");
+  fail = false;
+  const p = await readNextPart(store, ebay as any, NO_LIMIT);
+  assert.deepEqual([p.allRead, p.read.read, p.read.missing], [true, dense.length, 0]);
+  assert.ok(p.read.calls < 85, `${p.read.calls} calls: finished ranges aren't read twice`);
 });
 
-test("the read always ends soon: too many listings, repeated pages or no page count", async () => {
-  const slices = endTimeSlices(START).length;
-  // as on 2026-12-19, when paging on without knowing the end took 3 hours
-  const huge = bigSeller({ inflate: 20 });
-  const r = await readSellerList(huge);
-  assert.deepEqual([r.tooMany, r.complete, r.items.length, r.total], [true, false, 0, N]);
-  assert.equal(huge.calls.length, slices, "only counted");
-  assert.match(r.problem, /about 26000 active listings, more than one read may use/);
-
-  const repeats = bigSeller({ repeat: true });
-  assert.match((await readSellerList(repeats)).problem, /repeats earlier listings/);
-  assert.ok(repeats.calls.length < slices + 10);
-  const noPages = bigSeller({ noPages: true });
-  assert.match((await readSellerList(noPages)).problem, /didn't say how many pages/);
-  assert.ok(noPages.calls.length <= slices);
+test("a day's calls are limited; the read goes on the next day", async () => {
+  const store = await makeStore("daily");
+  const ebay = bigSeller(dense);
+  const o = { ...NO_LIMIT, dailyCalls: 22 };
+  let p = await readNextPart(store, ebay as any, o);
+  assert.ok(!p.allRead && p.calls >= 22 && p.calls <= 22 + SPLIT_PAGES);
+  assert.equal(p.nextAt.getTime(), p.read.startedAt.getTime() + DAY);
+  assert.equal((await readNextPart(store, ebay as any, o)).calls, 0);
+  await later(store, DAY);
+  assert.ok((await readNextPart(store, ebay as any, o)).calls > 0);
 });
 
-test("inventory: more than 25,000 stay active, wrongly ended ones come back, really ended ones end", async () => {
-  const store = await makeStore("big_inventory");
-  const last = catalog[N - 1].id;
-  await InventoryItem.insertMany([
-    { storeId: store._id, itemId: last, title: "wrongly ended", status: "ended", quantityAvailable: 0 },
-    { storeId: store._id, itemId: "5", title: "really gone", status: "active", quantityAvailable: 1 },
-    { storeId: store._id, itemId: "6", title: "renewing now", status: "active", quantityAvailable: 1, endTime: new Date(Date.now() + RENEWING_MS / 4) },
-  ]);
-  const status = async (itemId: string) => (await InventoryItem.findOne({ storeId: store._id, itemId }).lean())?.status;
-  // when the full read isn't possible it carries on with eBay's 25,000 and ends nothing
-  for (const o of [{ emptyPage: true }, { inflate: 20 }]) {
-    const part = await syncInventory(ctx(store, bigSeller(o)));
-    assert.match(part.summary!, /25000 active .*; nothing marked ended/);
-    assert.deepEqual([await status("5"), await status(last)], ["active", "ended"]);
-  }
-  const r = await syncInventory(ctx(store, bigSeller()));
-  assert.match(r.summary!, /26000 active .*1 ended/);
-  assert.deepEqual([await status("5"), await status("6"), await status(last)], ["ended", "active", "active"]);
-  assert.equal(await InventoryItem.countDocuments({ storeId: store._id, status: "active" }), N + 1);
-  const back = await InventoryItem.findOne({ storeId: store._id, itemId: last }).lean();
-  assert.deepEqual([back?.quantityAvailable, back?.price, back?.sku, back?.watchers, back?.imageUrl], [2, 10.5, `S${last}`, 2, `https://img/${last}.jpg`]);
+test("eBay left some out, or most seem gone: a listing is ended only when two reads in a row miss it", async () => {
+  const store = await makeStore("unsure");
+  await InventoryItem.insertMany([{ ...old(store, "5"), status: "active", quantityAvailable: 1 }], { timestamps: false } as any);
+  const few = catalog.slice(0, 300);
+  const read = async (o: Parameters<typeof bigSeller>[1], rows = few) => {
+    const p = await readNextPart(store, bigSeller(rows, o) as any, NO_LIMIT);
+    assert.ok(p.allRead);
+    return finishRead(store, p.read);
+  };
+  const first = await read({ uncounted: 2 });
+  assert.deepEqual([first.ended, first.unsure, await status(store, "5")], [0, 1, "active"]);
+  // finishing the same read again (it was interrupted) isn't a second miss
+  const same = (await ListingRead.findOne({ storeId: store._id }))!;
+  assert.equal((await finishRead(store, same)).ended, 0);
+  await later(store, DAY);
+  assert.equal((await read({ uncounted: 2 })).ended, 1);
+  assert.equal(await status(store, "5"), "ended");
+  // a sudden collapse
+  await later(store, DAY);
+  await InventoryItem.updateMany({ storeId: store._id }, { $set: { lastSyncedAt: new Date(START - DAY), createdAt: new Date(START - 90 * DAY) } }, { timestamps: false, overwriteImmutable: true } as any);
+  const drop = await read({}, few.slice(0, 20));
+  assert.deepEqual([drop.ended, drop.unsure], [0, 280]);
+  // one date range wrongly answered as empty: 150 of 4,150 gone
+  const other = await makeStore("empty_range");
+  await InventoryItem.insertMany(Array.from({ length: 4000 }, (_, i) => ({ ...old(other, `s${i}`), status: "active", lastSyncedAt: new Date(START + 60_000) })), { timestamps: false } as any);
+  await InventoryItem.insertMany(Array.from({ length: 150 }, (_, i) => ({ ...old(other, `g${i}`), status: "active" })), { timestamps: false } as any);
+  const r = await ListingRead.create({ storeId: other._id, startedAt: new Date(START), slices: [], read: 4000 });
+  const range = await finishRead(other, r);
+  assert.deepEqual([range.ended, range.unsure], [0, 150]);
 });
 
-test("optimizer: syncs all of them; when that isn't possible it syncs 25,000 and ends nothing", async () => {
-  const store = await makeStore("big_optimizer");
-  const client = (fake: ReturnType<typeof fakeTrading>) => Object.assign(new TradingClient(async () => "token"), { call: fake.call }) as TradingClient;
-  assert.equal(await syncListings(store, { trading: client(bigSeller()) } as any), N);
-  assert.equal(await Listing.countDocuments({ storeId: store._id, active: true }), N);
-  for (const o of [{ emptyPage: true }, { inflate: 20 }]) {
-    assert.equal(await syncListings(store, { trading: client(bigSeller(o)) } as any), 25_000);
-    assert.equal(await Listing.countDocuments({ storeId: store._id, active: true }), N);
-  }
-  const l = await Listing.findOne({ storeId: store._id, itemId: catalog[0].id }).lean();
-  assert.equal(l?.imageUrl, `https://img/${catalog[0].id}.jpg`);
+test("listings that renew while the store is read are never missed or ended", async () => {
+  const store = await makeStore("renewing");
+  const rows = catalog.slice(0, 6000).filter((_, i) => i % 3 === 0).map((l) => ({ ...l })); // all end within the next ~7 days
+  // every few calls the listings of the ranges just ahead renew: they move a month on
+  const ebay = bigSeller(rows, {
+    before: (n, from, page) => {
+      if (page === 1 && n % 3 === 0) for (const l of rows.filter((x) => x.end > from && x.end < from + 6 * 3600_000)) l.end += 30 * DAY;
+    },
+  });
+  await InventoryItem.insertMany(rows.map((l) => ({ ...old(store, l.id), status: "active", quantityAvailable: 1, endTime: new Date(l.end) })), { timestamps: false } as any);
+  const p = await readNextPart(store, ebay as any, NO_LIMIT);
+  await finishRead(store, p.read);
+  assert.equal(await InventoryItem.countDocuments({ storeId: store._id, status: "active", lastSyncedAt: { $gte: p.read.startedAt } }), rows.length);
+});
+
+test("Master Inventory indexes only what changed since its last run", async () => {
+  const store = await makeStore("index");
+  await InventoryItem.insertMany(Array.from({ length: 2500 }, (_, i) => ({ storeId: store._id, itemId: String(i + 1), title: `Lamp ${i}`, status: "active", quantityAvailable: 1 })));
+  const run = (cursor: any) => syncCatalog({ store, clients: { trading: {} } as any, cursor, lastSuccessAt: null, log: () => {} }, 0);
+  const first = await run(null);
+  assert.match(first.summary!, /2500 listings indexed/);
+  await InventoryItem.updateMany({ storeId: store._id }, { $set: { updatedAt: new Date(Date.now() - 3600_000) } }, { timestamps: false });
+  await InventoryItem.bulkWrite([{ updateOne: { filter: { storeId: store._id, itemId: "9" }, update: { $set: { quantityAvailable: 0, status: "ended" } } } }]);
+  assert.match((await run(first.cursor)).summary!, /1 changed listings indexed/);
+  assert.equal((await ListingPart.findOne({ storeId: store._id, itemId: "9" }).lean())?.status, "ended");
 });

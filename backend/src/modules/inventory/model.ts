@@ -29,12 +29,16 @@ const inventorySchema = new Schema(
     /** the new item id after a relist from this app */
     relistedAs: { type: String, default: "" },
     lastSyncedAt: { type: Date, default: null },
+    /** missing from one full read that wasn't quite complete; a second miss ends it (services/listingRead.ts) */
+    missedAt: { type: Date, default: null },
   },
   { timestamps: true },
 );
 inventorySchema.index({ storeId: 1, itemId: 1 }, { unique: true });
 inventorySchema.index({ storeId: 1, status: 1, quantityAvailable: 1 });
 inventorySchema.index({ storeId: 1, sku: 1 });
+// Master Inventory picks up only what changed
+inventorySchema.index({ storeId: 1, updatedAt: 1 });
 
 export const InventoryItem = model("InventoryItem", inventorySchema);
 

@@ -80,7 +80,11 @@ export const groupKey = (itemIds: string[]) => createHash("sha1").update([...ite
 export function findDuplicates(rows: DupListing[], ignored: Set<string> = new Set()): DupGroup[] {
   // union-find over listing indexes
   const parent = rows.map((_, i) => i);
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  // a loop with path halving: recursion could run out of stack with 200,000 listings
+  const find = (i: number): number => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
   const union = (a: number, b: number) => {
     const ra = find(a);
     const rb = find(b);
@@ -101,31 +105,40 @@ export function findDuplicates(rows: DupListing[], ignored: Set<string> = new Se
     for (const pn of titlePartNumbers(r.title)) add(`pn:${pn}`, i);
   });
   // a part number shared by a huge number of listings is a generic token, not an identity
-  for (const [key, idx] of buckets) if (idx.length > 1 && !(key.startsWith("pn:") && idx.length > 25)) idx.forEach((i) => union(idx[0], i));
+  const linking = [...buckets].filter(([key, idx]) => new Set(idx).size > 1 && !(key.startsWith("pn:") && idx.length > 25));
+  for (const [, idx] of linking) idx.forEach((i) => union(idx[0], i));
+  // all of a bucket's listings are in one group now: hand each group its buckets once, instead of every group searching all
+  const linksOf = new Map<number, string[]>();
+  for (const [key, idx] of linking) {
+    const root = find(idx[0]);
+    const list = linksOf.get(root);
+    if (list) list.push(key);
+    else linksOf.set(root, [key]);
+  }
 
   const groups = new Map<number, number[]>();
   rows.forEach((_, i) => {
     const root = find(i);
-    groups.set(root, [...(groups.get(root) ?? []), i]);
+    const list = groups.get(root);
+    if (list) list.push(i);
+    else groups.set(root, [i]);
   });
 
   const out: DupGroup[] = [];
-  for (const idx of groups.values()) {
+  for (const [root, idx] of groups) {
     if (idx.length < 2) continue;
     const members = idx.map((i) => rows[i]);
     const key = groupKey(members.map((m) => m.itemId));
     if (ignored.has(key)) continue;
     const reasons = new Set<DupReason>();
     const matches: string[] = [];
-    for (const [bk, bIdx] of buckets) {
-      const inGroup = bIdx.filter((i) => idx.includes(i));
-      if (inGroup.length < 2) continue;
+    for (const bk of linksOf.get(root) ?? []) {
       if (bk.startsWith("sku:")) {
         reasons.add("sku");
         matches.push(`SKU ${bk.slice(4)}`);
       } else if (bk.startsWith("title:")) {
         reasons.add("title"); // shown as a badge; no extra text needed
-      } else if (!(bIdx.length > 25)) {
+      } else {
         reasons.add("part_number");
         matches.push(`Part # ${bk.slice(3)}`);
       }

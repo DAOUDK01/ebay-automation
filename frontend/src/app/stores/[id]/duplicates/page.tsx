@@ -142,6 +142,11 @@ export default function DuplicatesPage() {
         <Empty icon={CheckCircle2} title="No duplicate listings found">Every active listing looks unique{data.ignoredCount ? " (some groups are hidden)" : ""}.</Empty>
       ) : (
         <div className="space-y-4">
+          {data.totals.groups > data.groups.length && (
+            <p className="text-sm text-slate-500">
+              Showing the {data.groups.length.toLocaleString()} likeliest of {data.totals.groups.toLocaleString()} groups. End or hide some to see more.
+            </p>
+          )}
           {groups.map((g) => {
             const sel = g.listings.filter((l) => picked.has(l.itemId)).map((l) => l.itemId);
             return (

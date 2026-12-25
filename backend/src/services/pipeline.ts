@@ -19,6 +19,7 @@ import { Proposal, type ProposalStatus } from "../models/Proposal";
 import { resolveSettings, Store, type StoreDocument, type StoreSettings } from "../models/Store";
 import { addUsage, monthSpend } from "../models/Usage";
 import { processCorrection } from "./corrections";
+import { hasRecentFullRead } from "./listingRead";
 
 export interface PipelineDeps {
   trading: Pick<TradingClient, "allActiveListings" | "getItem" | "reviseItem"> &
@@ -71,6 +72,8 @@ export async function getShippingPolicies(store: StoreDocument, deps: PipelineDe
 
 // ---------------------------------------------------------------- sync
 export async function syncListings(store: StoreDocument, deps: PipelineDeps): Promise<number> {
+  // a store this large gets its listings from the daily full read: don't spend another ~125 calls on part of them
+  if (await hasRecentFullRead(store._id)) return Listing.countDocuments({ storeId: store._id, active: true });
   const items = await deps.trading.allActiveListings();
   const now = new Date();
   if (items.length) {

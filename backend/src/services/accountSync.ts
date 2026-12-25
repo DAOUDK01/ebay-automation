@@ -87,8 +87,9 @@ export function guardClients<T extends object>(clients: T, check: () => void): T
 }
 
 /** Why a module doesn't run now ("" = it runs). */
-function notDue(m: AccountModule, state: { backoffUntil?: Date | null; lastSuccessAt?: Date | null; error?: string } | null, now: Date) {
+function notDue(m: AccountModule, state: { backoffUntil?: Date | null; nextAt?: Date | null; lastSuccessAt?: Date | null; error?: string } | null, now: Date) {
   if (state?.backoffUntil && state.backoffUntil > now) return `waiting until ${utc(state.backoffUntil)}${state.error ? ` - ${state.error}` : ""}`;
+  if (state?.nextAt) return state.nextAt > now ? `not due - next after ${state.nextAt.toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
   if (m.minIntervalMin && state?.lastSuccessAt) {
     const next = new Date(state.lastSuccessAt.getTime() + m.minIntervalMin * 60_000);
     if (next > now) return `not due - refreshed at ${utc(state.lastSuccessAt)}, next after ${utc(next)} (every ${span(m.minIntervalMin * 60_000)})`;
@@ -224,6 +225,7 @@ export async function runAccountSync(
               error: "",
               failures: 0,
               backoffUntil: null,
+              nextAt: r.nextAt ?? null,
               ...(r.cursor !== undefined ? { cursor: r.cursor } : {}),
             },
           },

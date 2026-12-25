@@ -13,6 +13,8 @@ import { DuplicateIgnore, findDuplicates, wouldEndWholeGroup, type DupListing } 
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const PAGE_SIZE = 50;
+/** duplicate groups sent to the page at once, likeliest first: a large store can have tens of thousands */
+const DUP_GROUPS_SHOWN = 300;
 
 export function inventoryRouter(tradingFor: (store: StoreDocument) => Trading = (s) => clientsFor(s).trading) {
   const router = Router({ mergeParams: true });
@@ -58,7 +60,7 @@ export function inventoryRouter(tradingFor: (store: StoreDocument) => Trading = 
     const store = await loadStore(req);
     const { groups, scanned, ignoredCount } = await duplicateGroups(store._id);
     res.json({
-      groups,
+      groups: groups.slice(0, DUP_GROUPS_SHOWN),
       scanned,
       ignoredCount,
       totals: { groups: groups.length, extraListings: groups.reduce((s, g) => s + g.listings.length - 1, 0) },

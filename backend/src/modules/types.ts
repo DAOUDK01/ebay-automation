@@ -50,6 +50,8 @@ export interface SyncContext {
 }
 
 export interface SyncResult {
+  /** when to run next, instead of after minIntervalMin (now = there is more to do) */
+  nextAt?: Date;
   /** saved and handed back next run, for incremental syncs */
   cursor?: unknown;
   /** one line for the sync status list, e.g. "12 orders updated" */

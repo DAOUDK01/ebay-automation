@@ -2,7 +2,7 @@
 import { XMLParser } from "fast-xml-parser";
 import { env } from "../../config/env";
 import { logger, sleep } from "../logger";
-import { readSellerList, SELLING_CAP_PAGES } from "./sellerList";
+import { SELLING_CAP_PAGES } from "./sellerList";
 import type { ActiveListings, ActiveListingSummary, CompatRow, EbayItem, ListingChanges, PackageDetails, Specifics } from "./types";
 
 const COMPAT_LEVEL = "1349";
@@ -216,7 +216,7 @@ export const TRANSIENT_CODES = ["10007"];
 export class CallStopped extends Error {}
 
 /** <Item> from GetMyeBaySelling or GetSellerList */
-const listingSummary = (it: any): ActiveListingSummary => ({
+export const listingSummary = (it: any): ActiveListingSummary => ({
   itemId: txt(it.ItemID),
   title: txt(it.Title),
   sku: txt(it.SKU),
@@ -333,17 +333,8 @@ export class TradingClient {
         if (page === 1 && !p.warned) return out; // really no active listings
         throw new EbayApiError(`GetMyeBaySelling: the active list broke off at page ${page} (${out.length} listings read)`);
       }
-      // eBay shows at most 25,000 here: read a store this large by end date instead
-      if (page === 1 && p.pages >= SELLING_CAP_PAGES) {
-        const all = await readSellerList(this);
-        if (all.complete) {
-          const list: ActiveListings = all.items.map(listingSummary);
-          if (all.missing) list.partial = `${all.missing} listings changed while reading`;
-          return list;
-        }
-        // too many for eBay's daily calls, or the read broke off: carry on with the 25,000 eBay shows here, and end nothing
-        out.partial = all.problem;
-      }
+      // eBay shows at most 25,000 here: end nothing; the Inventory sync reads the rest (services/listingRead.ts)
+      if (page === 1 && p.pages >= SELLING_CAP_PAGES) out.partial = "eBay lists at most 25,000 here; the Inventory sync reads all of them";
       out.push(...p.items);
       if (page >= p.pages) return out;
       if (!p.items.length) throw new EbayApiError(`GetMyeBaySelling: page ${page} of ${p.pages} came back empty (${out.length} listings read)`);

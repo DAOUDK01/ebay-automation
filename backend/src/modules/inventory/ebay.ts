@@ -4,7 +4,7 @@
  * Parsing is pure and tested; the HTTP side is the shared TradingClient.call.
  */
 import type { TradingClient } from "../../lib/ebay/trading";
-import { readSellerList, SELLING_CAP, SELLING_CAP_PAGES } from "../../lib/ebay/sellerList";
+import { SELLING_CAP, SELLING_CAP_PAGES } from "../../lib/ebay/sellerList";
 import { xmlEscape } from "../../lib/ebay/trading";
 import type { InventoryStatus } from "./model";
 
@@ -97,10 +97,8 @@ export interface SellingList {
   totalPages: number;
   /** eBay calls made */
   calls: number;
-  /** why it isn't complete, when there is more to say than the page it stopped at */
-  problem?: string;
-  /** read by end date: listings about to renew may be absent although they're live */
-  byEndDate?: boolean;
+  /** ActiveList: at eBay's limit of 25,000, so there may be more; nothing was read */
+  capped?: boolean;
 }
 
 /** Every row of one GetMyeBaySelling list (paged, 200 per page), and whether the read was complete. */
@@ -111,8 +109,6 @@ export async function sellingList(t: Trading, list: ListName, maxPages = MAX_PAG
   let total = 0;
   let totalPages = 0;
   let calls = 0;
-  let problem = "";
-  let beyond = 0;
   const ask = (page: number) =>
     t.call(
       "GetMyeBaySelling",
@@ -141,16 +137,8 @@ export async function sellingList(t: Trading, list: ListName, maxPages = MAX_PAG
       page === 1 &&
       (num(block.PaginationResult?.TotalNumberOfEntries) >= SELLING_CAP || num(block.PaginationResult?.TotalNumberOfPages) >= SELLING_CAP_PAGES)
     ) {
-      // eBay shows at most 25,000 here: read a store this large by end date instead
-      const all = await readSellerList(t);
-      calls += all.calls;
-      if (all.complete) {
-        const found = all.items.map((it) => parseSellingItem(it, status));
-        return { rows: found, complete: true, missing: all.missing, total: all.total, totalPages: 0, calls, byEndDate: true };
-      }
-      // too many for eBay's daily calls, or the read broke off: carry on with the 25,000 eBay shows here (`missing` keeps the others from being ended)
-      problem = all.problem;
-      beyond = Math.max(1, all.total - SELLING_CAP);
+      // eBay shows at most 25,000 here: a store this large is read by end date instead (services/listingRead.ts)
+      return { rows: [], complete: false, missing: 0, total: 0, totalPages: 0, calls, capped: true };
     }
     const items = list === "SoldList" ? soldListItems(block) : arr(block.ItemArray?.Item);
     rows.push(...items.map((it) => parseSellingItem(it, status)).filter((r) => r.itemId));
@@ -164,7 +152,7 @@ export async function sellingList(t: Trading, list: ListName, maxPages = MAX_PAG
   }
   // SoldList counts transactions, not items, so only the active/unsold lists can be checked against eBay's total
   const missing = list !== "SoldList" && total ? Math.max(0, total - new Set(rows.map((r) => r.itemId)).size) : 0;
-  return { rows, complete, missing: missing + beyond, total: total + beyond, totalPages, calls, ...(problem ? { problem } : {}) };
+  return { rows, complete, missing, total, totalPages, calls };
 }
 
 /** Merge the three lists into one row per item: active wins, then unsold, then ended (sold). */

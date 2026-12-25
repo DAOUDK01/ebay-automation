@@ -15,6 +15,8 @@ const syncStateSchema = new Schema(
     failures: { type: Number, default: 0 },
     /** background runs skip the module until then (eBay call limit, or a failed long read) */
     backoffUntil: { type: Date, default: null },
+    /** the module's own choice of when to run next (otherwise its minimum interval counts) */
+    nextAt: { type: Date, default: null },
   },
   { timestamps: true, minimize: false },
 );

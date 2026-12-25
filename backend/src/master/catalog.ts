@@ -3,7 +3,7 @@
  * with the quantity available and its eBay compatibility table.
  *
  * Runs as the "catalog" account module (after the Inventory module, which supplies quantities):
- *  1. index all listings from the Inventory sync (title + SKU part numbers) - no eBay calls
+ *  1. index the listings the Inventory sync changed (title + SKU part numbers) - no eBay calls
  *  2. fill fitment/specifics for free from the optimizer's saved snapshots of listings it already read
  *  3. read up to CATALOG_DETAILS_PER_RUN full listings from eBay (GetItem) per run, oldest first,
  *     and at most CATALOG_DETAILS_PER_DAY in 24 hours over all stores: eBay allows the whole app about 5,000
@@ -59,26 +59,15 @@ export function detailsFields(item: Pick<EbayItem, "title" | "itemSpecifics" | "
   };
 }
 
-/** Step 1: one index row per listing, from the Inventory module's stock snapshot (or the optimizer's list). */
-async function indexListings(store: StoreDocument): Promise<number> {
-  let rows: { itemId: string; title: string; sku: string; url: string; imageUrl: string; price: number; currency: string; quantity: number | null; status: string }[] =
-    (await InventoryItem.find({ storeId: store._id }).select("itemId title sku url imageUrl price currency quantityAvailable status").lean()).map((r: any) => ({
-      itemId: r.itemId, title: r.title ?? "", sku: r.sku ?? "", url: r.url ?? "", imageUrl: r.imageUrl ?? "",
-      price: r.price ?? 0, currency: r.currency ?? "USD", quantity: r.quantityAvailable ?? 0, status: r.status ?? "active",
-    }));
-  if (!rows.length) {
-    rows = (await Listing.find({ storeId: store._id }).select("itemId title sku imageUrl price active").lean()).map((r: any) => ({
-      itemId: r.itemId, title: r.title ?? "", sku: r.sku ?? "", url: `https://www.ebay.com/itm/${r.itemId}`, imageUrl: r.imageUrl ?? "",
-      price: r.price ?? 0, currency: "USD", quantity: null, status: r.active ? "active" : "ended",
-    }));
-  }
-  if (!rows.length) return 0;
-  const spec = new Map(
-    (await ListingPart.find({ storeId: store._id }).select("itemId specPartNumbers").lean()).map((p: any) => [p.itemId, p.specPartNumbers ?? []]),
-  );
-  for (let i = 0; i < rows.length; i += 1000) {
+/** Step 1: one index row per listing that changed since `since`, from the Inventory module's stock snapshot (or the optimizer's list). */
+async function indexListings(store: StoreDocument, since: Date | null): Promise<number> {
+  type Row = { itemId: string; title: string; sku: string; url: string; imageUrl: string; price: number; currency: string; quantity: number | null; status: string };
+  const save = async (rows: Row[]) => {
+    const spec = new Map(
+      (await ListingPart.find({ storeId: store._id, itemId: { $in: rows.map((r) => r.itemId) } }).select("itemId specPartNumbers").lean()).map((p: any) => [p.itemId, p.specPartNumbers ?? []]),
+    );
     await ListingPart.bulkWrite(
-      rows.slice(i, i + 1000).map((r) => ({
+      rows.map((r) => ({
         updateOne: {
           filter: { storeId: store._id, itemId: r.itemId },
           update: {
@@ -94,8 +83,38 @@ async function indexListings(store: StoreDocument): Promise<number> {
         },
       })),
     );
+  };
+  // a store can have 200,000 listings: never hold them all at once
+  const saveAll = async (docs: AsyncIterable<any>, row: (r: any) => Row) => {
+    let n = 0;
+    let rows: Row[] = [];
+    for await (const d of docs) {
+      rows.push(row(d));
+      n++;
+      if (rows.length === 1000) {
+        await save(rows);
+        rows = [];
+      }
+    }
+    if (rows.length) await save(rows);
+    return n;
+  };
+  if (await InventoryItem.exists({ storeId: store._id })) {
+    return saveAll(
+      InventoryItem.find({ storeId: store._id, ...(since ? { updatedAt: { $gte: since } } : {}) })
+        .select("itemId title sku url imageUrl price currency quantityAvailable status")
+        .lean()
+        .cursor(),
+      (r) => ({
+        itemId: r.itemId, title: r.title ?? "", sku: r.sku ?? "", url: r.url ?? "", imageUrl: r.imageUrl ?? "",
+        price: r.price ?? 0, currency: r.currency ?? "USD", quantity: r.quantityAvailable ?? 0, status: r.status ?? "active",
+      }),
+    );
   }
-  return rows.length;
+  return saveAll(Listing.find({ storeId: store._id }).select("itemId title sku imageUrl price active").lean().cursor(), (r) => ({
+    itemId: r.itemId, title: r.title ?? "", sku: r.sku ?? "", url: `https://www.ebay.com/itm/${r.itemId}`, imageUrl: r.imageUrl ?? "",
+    price: r.price ?? 0, currency: "USD", quantity: null, status: r.active ? "active" : "ended",
+  }));
 }
 
 /** Step 2: listings the optimizer already read in full (its review snapshots) need no eBay call. */
@@ -156,7 +175,10 @@ async function dueForDetails(store: StoreDocument, limit: number): Promise<strin
 
 export async function syncCatalog(ctx: SyncContext, perRun = DETAILS_PER_RUN, perDay = DETAILS_PER_DAY): Promise<SyncResult> {
   const { store } = ctx;
-  const indexed = await indexListings(store);
+  // only what changed since the last run (with some overlap for writes that were under way)
+  const startedAt = new Date();
+  const since = ctx.cursor?.indexedAt ? new Date(new Date(ctx.cursor.indexedAt).getTime() - 5 * 60_000) : null;
+  const indexed = await indexListings(store, since);
   const fromSnapshots = await fillFromSnapshots(store);
   let read = 0;
   let limited = false;
@@ -175,5 +197,8 @@ export async function syncCatalog(ctx: SyncContext, perRun = DETAILS_PER_RUN, pe
     ListingPart.countDocuments({ storeId: store._id, status: "active" }),
   ]);
   const extra = [fromSnapshots && `${fromSnapshots} from saved snapshots`, read && `${read} read from eBay`, limited && "stopped: eBay's daily call limit is used up"].filter(Boolean).join(", ");
-  return { summary: `Master inventory: ${indexed} listings indexed, ${withDetails}/${active} active with fitment details${extra ? ` (${extra})` : ""}` };
+  return {
+    cursor: { indexedAt: startedAt.toISOString() },
+    summary: `Master inventory: ${indexed} ${since ? "changed listings" : "listings"} indexed, ${withDetails}/${active} active with fitment details${extra ? ` (${extra})` : ""}`,
+  };
 }
