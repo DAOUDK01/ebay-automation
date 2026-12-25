@@ -1,4 +1,4 @@
-# Listing Optimizer â€” AI eBay listing optimization
+# Listing Optimizer ” AI eBay listing optimization
 
 A web app that works through an eBay store **in batches**. For each listing it:
 
