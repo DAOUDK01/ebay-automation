@@ -4,6 +4,7 @@ import { connectDb } from "./db";
 import { logger } from "./lib/logger";
 import { enrichImported } from "./customers/import";
 import { syncDueLeads } from "./customers/link";
+import { catchUpDue } from "./leads/catchup";
 import { analyzeDueLeads } from "./leads/process";
 
 async function main() {
@@ -24,6 +25,15 @@ async function main() {
       .catch((e) => logger.warn(`lead analysis: ${e?.message ?? e}`))
       .finally(() => (busy = false));
   }, 15_000).unref();
+  // messages WATI's webhook didn't bring
+  let catching = false;
+  setInterval(() => {
+    if (catching) return;
+    catching = true;
+    catchUpDue()
+      .catch((e) => logger.warn(`WATI catch-up: ${e?.message ?? e}`))
+      .finally(() => (catching = false));
+  }, 10_000).unref();
   // customer records: leads not in the CRM yet, and imported ones whose messages the AI should read
   let filling = false;
   setInterval(() => {

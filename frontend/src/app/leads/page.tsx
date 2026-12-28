@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import useSWR from "swr";
 import { confirmDialog } from "@/components/confirm";
+import { DeliveryWarning } from "@/components/leads/DeliveryWarning";
 import { CallButton } from "@/components/phone/CallButton";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, Empty, Pagination, Spinner, cx } from "@/components/ui";
@@ -43,7 +44,7 @@ function Leads() {
   const [adding, setAdding] = useState(false);
   const qs = new URLSearchParams({ status, availability, assignee, q: search, page: String(page) });
   const { data, error, mutate } = useSWR<ListResponse>(`/leads?${qs}`, fetcher, { refreshInterval: 15_000, keepPreviousData: true });
-  const { data: st } = useSWR<{ settings: LeadSettings }>("/leads/settings", fetcher);
+  const { data: st } = useSWR<{ settings: LeadSettings }>("/leads/settings", fetcher, { refreshInterval: 60_000 });
   const team = st?.settings.team ?? [];
   const select = (id: string) => router.replace(id ? `/leads?id=${id}` : "/leads", { scroll: false });
   const tiles: Availability[] = ["in_stock", "vendor", "possible", "not_found", "unknown"];
@@ -55,6 +56,7 @@ function Leads() {
           No WhatsApp message has arrived yet. Add the webhook address from <Link href="/leads/settings" className="font-medium underline">WATI &amp; team</Link> in WATI.
         </Alert>
       )}
+      {st && <DeliveryWarning s={st.settings} link />}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         {tiles.map((t) => (
           <button

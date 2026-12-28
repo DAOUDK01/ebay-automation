@@ -9,7 +9,9 @@ import { phoneKey, syncLead } from "../customers/link";
 import { Customer } from "../customers/models";
 import { logger } from "../lib/logger";
 import { oneAtATime } from "../lib/oneAtATime";
+import { env } from "../config/env";
 import { dedupe } from "../master/partNumbers";
+import { masterSpend } from "../master/models";
 import { decodeVin } from "../master/vin";
 import { extractRequest } from "./extract";
 import { matchInventory } from "./match";
@@ -19,6 +21,8 @@ import { Lead, LeadMessage, WatiSettings } from "./models";
 export const LEAD_WINDOW_MS = 7 * 24 * 3600_000;
 /** wait this long after the last message before analysing */
 export const QUIET_MS = 30_000;
+/** recovered leads leave the rest of the month's AI budget to customers writing now */
+const RECOVERED_BUDGET_SHARE = 0.8;
 
 type LeadDoc = InstanceType<typeof Lead>;
 
@@ -28,15 +32,16 @@ export const EDITABLE = ["make", "model", "year", "vin", "partDescription", "par
 /** Read the conversation again (unless only re-checking stock), check inventory, set the colour. */
 export async function analyzeLead(lead: LeadDoc, opts: { reextract?: boolean } = {}): Promise<LeadDoc> {
   const st = await WatiSettings.findOne({ userId: lead.userId }).lean();
-  const useClaude = st?.useClaude !== false;
+  const saving = lead.recovered && (await masterSpend(lead.userId)) >= env.masterClaudeBudgetUsd * RECOVERED_BUDGET_SHARE;
+  const useClaude = st?.useClaude !== false && !saving;
   const msgs = await LeadMessage.find({ leadId: lead._id, direction: "in" }).sort({ at: 1 }).limit(60).lean();
   const text = msgs.map((m) => m.text).filter(Boolean).join("\n");
   const edited = new Set<string>((lead.get("edited") as string[]) ?? []);
-  let note = "";
+  let note = saving && st?.useClaude !== false ? "Not read by the AI: the rest of this month's budget is kept for new customers." : "";
   if (opts.reextract !== false && text) {
     // only the ad's ready-made text so far: nothing for the AI to read
     const x = await extractRequest(lead.userId, hasWords(text) ? text : "", useClaude);
-    note = x.note;
+    note ||= x.note;
     const car = lead.car ?? ({} as any);
     if (!edited.has("make")) lead.set("car.make", x.make || car.make || "");
     if (!edited.has("model")) lead.set("car.model", x.model || car.model || "");
@@ -105,6 +110,10 @@ export interface Incoming {
   source?: string;
   conversationId?: string;
   sourceUrl?: string;
+  /** found by the catch-up, perhaps days later */
+  recovered?: boolean;
+  /** an agent has replied since */
+  answered?: boolean;
 }
 
 /**
@@ -122,7 +131,17 @@ async function storeMessage(userId: Types.ObjectId | string, m: Incoming): Promi
   let lead = m.waId
     ? await Lead.findOne({ userId, waId: m.waId, status: { $nin: ["won", "lost"] }, lastMessageAt: { $gte: new Date(at.getTime() - LEAD_WINDOW_MS) } }).sort({ lastMessageAt: -1 })
     : null;
-  if (!lead) lead = new Lead({ userId, waId: m.waId, name: m.name ?? "", source: m.source ?? "wati" });
+  let closed = false;
+  if (!lead && m.recovered) {
+    // from the middle of a conversation the team has closed: it belongs there, and doesn't open it again
+    lead = await Lead.findOne({ userId, waId: m.waId, status: { $in: ["won", "lost"] }, lastMessageAt: { $gte: at }, createdAt: { $lte: new Date(at.getTime() + LEAD_WINDOW_MS) } }).sort({ lastMessageAt: 1 });
+    closed = !!lead;
+  }
+  if (!lead) {
+    lead = new Lead({ userId, waId: m.waId, name: m.name ?? "", source: m.source ?? "wati" });
+    // as old as its message, so it can't reopen a deal settled since
+    if (m.recovered) lead.set({ recovered: true, createdAt: at });
+  }
   try {
     await LeadMessage.create({ userId, leadId: lead._id, waMessageId: m.waMessageId ?? "", direction: "in", type: m.type ?? "text", text: m.text, at });
   } catch (e: any) {
@@ -132,15 +151,27 @@ async function storeMessage(userId: Types.ObjectId | string, m: Incoming): Promi
   if (m.name && !lead.name) lead.name = m.name;
   if (!lead.adSource) lead.adSource = httpsIn(m.sourceUrl);
   if (m.conversationId) lead.conversationId = m.conversationId;
-  lead.lastMessage = (m.type && m.type !== "text" && !m.text ? `[${m.type}]` : m.text).slice(0, 500);
-  lead.lastMessageAt = at;
-  lead.lastInboundAt = at;
-  lead.unread = (lead.unread ?? 0) + 1;
-  if (m.text) lead.analyzeAfter = new Date(Date.now() + QUIET_MS);
+  const text = (m.type && m.type !== "text" && !m.text ? `[${m.type}]` : m.text).slice(0, 500);
+  // a recovered message can be older than what is already there
+  if (lead.isNew || !m.recovered || at >= lead.lastMessageAt) {
+    lead.lastMessage = text;
+    lead.lastMessageAt = at;
+    lead.lastInboundAt = at;
+  }
+  if (!m.recovered) lead.recovered = false; // writing now: no longer a leftover
+  if (!closed) {
+    if (!m.answered) lead.unread = (lead.unread ?? 0) + 1;
+    if (m.text) lead.analyzeAfter = new Date(Date.now() + QUIET_MS);
+  }
   await lead.save();
   // somebody we know wrote again: they are waiting for an answer
   const key = phoneKey(m.waId);
-  if (key) await Customer.updateOne({ userId, phoneKey: key }, { $set: { lastMessage: lead.lastMessage, lastInboundAt: at }, $inc: { messages: 1 } });
+  if (key) {
+    const who = { userId, phoneKey: key };
+    await Customer.updateOne(who, { $inc: { messages: 1 } });
+    const newer = m.recovered ? { $or: [{ lastInboundAt: null }, { lastInboundAt: { $lt: at } }] } : {};
+    await Customer.updateOne({ ...who, ...newer }, { $set: { lastMessage: text, lastInboundAt: at } });
+  }
   return lead;
 }
 
@@ -151,7 +182,7 @@ export async function analyzeDueLeads(max = 10) {
     const lead = await Lead.findOneAndUpdate(
       { $or: [{ analyzeAfter: { $lte: now } }, { analyzeAfter: null, "ai.checkedAt": null, lastMessageAt: { $gte: new Date(Date.now() - LEAD_WINDOW_MS) } }] },
       { $set: { analyzeAfter: new Date(Date.now() + 10 * 60_000) } }, // claimed: retried in 10 min if this run dies
-      { returnDocument: "after", sort: { analyzeAfter: 1 } },
+      { returnDocument: "after", sort: { recovered: 1, analyzeAfter: 1 } }, // customers writing now first
     );
     if (!lead) return;
     try {

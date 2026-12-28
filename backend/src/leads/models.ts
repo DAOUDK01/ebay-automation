@@ -37,6 +37,27 @@ const watiSettingsSchema = new Schema(
     /** the last agent reply WATI told us about (null = that event isn't switched on in WATI) */
     lastReplyAt: { type: Date, default: null },
     lastError: { type: String, default: "" },
+    /** reading missed conversations through WATI's API (catchup.ts) */
+    catchUp: {
+      tokenEnc: { type: String, default: "" },
+      /** "Catch up now": look this many days back */
+      requestedAt: { type: Date, default: null },
+      days: { type: Number, default: 14 },
+      running: { type: Boolean, default: false },
+      full: { type: Boolean, default: false },
+      startedAt: { type: Date, default: null },
+      beatAt: { type: Date, default: null },
+      finishedAt: { type: Date, default: null },
+      checked: { type: Number, default: 0 },
+      total: { type: Number, default: 0 },
+      found: { type: Number, default: 0 },
+      /** everything before this is in: recently changed contacts / every contact */
+      through: { type: Date, default: null },
+      fullThrough: { type: Date, default: null },
+      /** the newest message the webhook didn't bring */
+      missedAt: { type: Date, default: null },
+      error: { type: String, default: "" },
+    },
   },
   { timestamps: true },
 );
@@ -107,6 +128,8 @@ const leadSchema = new Schema(
     edited: { type: [String], default: [] },
     /** analysed by the worker once the customer stops typing for a moment (several messages, one check) */
     analyzeAfter: { type: Date, default: null },
+    /** came in through the catch-up, not live: analysed after live leads, with a part of the AI budget only */
+    recovered: { type: Boolean, default: false },
     checks: { type: [partCheckSchema], default: [] },
     assignee: { type: String, default: "" },
     notes: { type: String, default: "" },

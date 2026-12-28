@@ -27,7 +27,7 @@ export default function LeadsLayout({ children }: { children: ReactNode }) {
           </p>
         </div>
       </div>
-      <div className="mb-6 flex gap-1 overflow-x-auto border-b border-slate-200">
+      <div className="mb-6 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200 pb-px">
         {TABS.map((t) => (
           <TabLink key={t.href} href={t.href} active={active(t.href)}>
             {t.label}
