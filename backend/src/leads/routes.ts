@@ -8,6 +8,8 @@ import { logger } from "../lib/logger";
 import { customerFromLead, recordReply } from "../customers/link";
 import { HttpError, parseBody } from "../middleware/error";
 import { dedupe, isPartNumberLike } from "../master/partNumbers";
+import { encrypt } from "../lib/crypto";
+import { agentOf, checkToken, cleanToken, DEFAULT_DAYS, deliveryState, sentAt } from "./catchup";
 import { AVAILABILITY, Lead, LEAD_STATUSES, LeadMessage, WatiSettings } from "./models";
 import { analyzeLead, ingestMessage } from "./process";
 
@@ -46,6 +48,18 @@ const publicSettings = (s: any) => ({
   lastReplyAt: s.lastReplyAt ?? null,
   lastWebhookAt: s.lastWebhookAt,
   lastError: s.lastError,
+  /** "missed" / "quiet": WATI may have stopped sending us messages */
+  delivery: deliveryState(s),
+  catchUp: {
+    on: !!s.catchUp?.tokenEnc,
+    running: !!(s.catchUp?.running || s.catchUp?.requestedAt),
+    checked: s.catchUp?.checked ?? 0,
+    total: s.catchUp?.total ?? 0,
+    found: s.catchUp?.found ?? 0,
+    finishedAt: s.catchUp?.finishedAt ?? null,
+    missedAt: s.catchUp?.missedAt ?? null,
+    error: s.catchUp?.error ?? "",
+  },
 });
 
 const publicLead = (l: any, account = "") => ({
@@ -87,11 +101,11 @@ export function watiWebhookRouter() {
     const reply = /^sessionMessageSent(_v2)?$/.test(event);
     if (!reply && (event !== "message" || b.owner === true)) return;
     try {
-      const at = b.timestamp && /^\d+$/.test(String(b.timestamp)) ? new Date(Number(b.timestamp) * 1000) : b.created ? new Date(b.created) : new Date();
+      const at = sentAt(b);
       if (reply) {
         // an agent answered in WATI (not the bot): it counts as their contact
-        const operator = String(b.operatorName ?? "").trim().slice(0, 60);
-        if (!operator || b.chatbotTriggeredEventId || /\bbot\b/i.test(operator)) return;
+        const operator = agentOf(b);
+        if (!operator) return;
         await recordReply(st.userId, { waId: String(b.waId), operator, text: String(b.text ?? ""), at });
         await WatiSettings.updateOne({ _id: st._id }, { $set: { lastReplyAt: new Date() } });
         return;
@@ -152,6 +166,34 @@ export function leadsRouter() {
     st.webhookKey = newKey();
     await st.save();
     res.json({ settings: publicSettings(st) });
+  });
+
+  /** the WATI API token for the catch-up ("" removes it). Checked with WATI first; never sent back. */
+  r.put("/settings/catch-up", async (req, res) => {
+    const { token } = parseBody(z.object({ token: z.string().max(4000) }), req.body);
+    const st = await settingsFor(uid(req));
+    const clean = cleanToken(token);
+    if (clean) {
+      if (!/^[\x21-\x7e]+$/.test(clean)) throw new HttpError(400, "That doesn't look like a WATI token: copy it again");
+      if (!watiAccount(st.endpoint)) throw new HttpError(400, "Save your WATI account number first");
+      await checkToken(st.endpoint, clean).catch((e) => {
+        throw new HttpError(400, e.message);
+      });
+    }
+    const saved = await WatiSettings.findOneAndUpdate(
+      { _id: st._id },
+      { $set: { "catchUp.tokenEnc": clean ? encrypt(clean) : "", "catchUp.requestedAt": clean ? new Date() : null, "catchUp.days": DEFAULT_DAYS, "catchUp.error": "" } },
+      { returnDocument: "after" },
+    );
+    res.json({ settings: publicSettings(saved) });
+  });
+
+  r.post("/settings/catch-up", async (req, res) => {
+    const { days } = parseBody(z.object({ days: z.number().int().min(1).max(60).default(DEFAULT_DAYS) }), req.body);
+    const st = await settingsFor(uid(req));
+    if (!st.catchUp?.tokenEnc) throw new HttpError(400, "Save a WATI API token first");
+    const saved = await WatiSettings.findOneAndUpdate({ _id: st._id }, { $set: { "catchUp.requestedAt": new Date(), "catchUp.days": days } }, { returnDocument: "after" });
+    res.json({ settings: publicSettings(saved) });
   });
 
   // ------------------------------------------------------------ leads

@@ -86,4 +86,8 @@ export interface LeadSettings {
   lastReplyAt: string | null;
   lastWebhookAt: string | null;
   lastError: string;
+  /** "missed" = customers wrote and WATI didn't tell us, "quiet" = nothing for hours */
+  delivery: "" | "quiet" | "missed";
+  /** reading missed conversations from WATI; on = a token is saved */
+  catchUp: { on: boolean; running: boolean; checked: number; total: number; found: number; finishedAt: string | null; missedAt: string | null; error: string };
 }
