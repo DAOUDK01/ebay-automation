@@ -167,7 +167,7 @@ test("route → batch → review → push → revert, in auto mode, without Clau
   await add("13", "1000", "Acme", true, "rejected"); // never reached eBay
 
   const url = `/stores/${storeId}/batches/corrections`;
-  assert.deepEqual((await call(url)).json, { count: 1, queued: false });
+  assert.deepEqual((await call(url)).json, { count: 1, wording: 1, brand: 0, queued: false });
   assert.equal((await call(url, "POST", {})).status, 400, "needs confirm");
   await Job.create({ storeId, type: "batch", status: "running", payload: {}, runAt: new Date() });
   const queued = await call(url, "POST", { confirm: true });

@@ -6,9 +6,9 @@ import { Modal } from "./feedback/Modal";
 import { toast } from "./toast";
 import { Alert, Button } from "./ui";
 
-/** Shown when live listings were pushed with wording that contradicts their condition. */
+/** Shown when live listings were pushed with wording that contradicts their condition, or with another store's name. */
 export function CorrectionsBanner({ storeId }: { storeId: string }) {
-  const { data, mutate } = useSWR<{ count: number; queued: boolean }>(`/stores/${storeId}/batches/corrections`, fetcher, {
+  const { data, mutate } = useSWR<{ count: number; wording: number; brand: number; queued: boolean }>(`/stores/${storeId}/batches/corrections`, fetcher, {
     refreshInterval: (d) => (d?.queued ? 15000 : 0),
   });
   const [ask, setAsk] = useState(false);
@@ -37,7 +37,12 @@ export function CorrectionsBanner({ storeId }: { storeId: string }) {
           <span>
             {data.queued
               ? "Corrections for live listings are queued - they will appear as a batch to review."
-              : `${data.count} live listing(s) have a title that contradicts their condition (for example a new part shown as "OEM Used").`}
+              : [
+                  data.brand && `${data.brand} live listing(s) show MotorSupply Co's name in the description instead of this store's.`,
+                  data.wording && `${data.wording} live listing(s) have a title that contradicts their condition (for example a new part shown as "OEM Used").`,
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
           </span>
           {!data.queued && (
             <Button size="sm" onClick={() => setAsk(true)}>
@@ -62,7 +67,9 @@ export function CorrectionsBanner({ storeId }: { storeId: string }) {
           }
         >
           <ul className="list-disc space-y-1 pl-5 text-slate-600">
-            <li>Fixes the wrong title words, the part&apos;s own number and the description badge.</li>
+            {data.brand > 0 && <li>Puts this store&apos;s own brand name (Settings &gt; Branded A+ description) in the description.</li>}
+            {data.wording > 0 && <li>Fixes the wrong title words, the part&apos;s own number and the description badge.</li>}
+            {data.count > 200 && <li>200 at a time: create the rest after this batch.</li>}
             <li>Prices, specifics, fitment and shipping are not changed.</li>
             <li>No Claude cost. Nothing goes to eBay until you approve and push, even in auto mode.</li>
           </ul>
