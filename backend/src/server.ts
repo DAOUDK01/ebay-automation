@@ -5,6 +5,7 @@ import { logger } from "./lib/logger";
 import { enrichImported } from "./customers/import";
 import { syncDueLeads } from "./customers/link";
 import { catchUpDue } from "./leads/catchup";
+import { fixStoreBranding } from "./services/branding";
 import { analyzeDueLeads } from "./leads/process";
 
 async function main() {
@@ -12,6 +13,7 @@ async function main() {
   void env.jwtSecret;
   void env.encryptionKey;
   await connectDb();
+  await fixStoreBranding().catch((e) => logger.warn(`A+ branding: ${e?.message ?? e}`));
   createApp().listen(env.port, () => {
     logger.info(`API listening on http://localhost:${env.port} (eBay ${env.ebay.env})`);
   });

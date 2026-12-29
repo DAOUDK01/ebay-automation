@@ -9,7 +9,7 @@ import { Batch } from "../models/Batch";
 import { Job } from "../models/Job";
 import { Proposal, PROPOSAL_STATUSES, type ProposalStatus } from "../models/Proposal";
 import { enqueue } from "../services/jobs";
-import { findMisdescribed } from "../services/corrections";
+import { findMisdescribed, findWrongBrand } from "../services/corrections";
 import { defaultDeps, recountBatch, revertProposal, settleOrphanBatches } from "../services/pipeline";
 
 export const batchesRouter = Router({ mergeParams: true });
@@ -32,11 +32,12 @@ batchesRouter.get("/", async (req, res) => {
 const pendingCorrection = (storeId: Types.ObjectId) =>
   Job.exists({ storeId, type: "batch", status: { $in: ["queued", "running"] }, "payload.correct": true });
 
-/** Live listings that an earlier push misdescribed (a new part as "OEM Used"). */
+/** Live listings that an earlier push misdescribed (a new part as "OEM Used") or that show another store's name. */
 batchesRouter.get("/corrections", async (req, res) => {
   const store = await loadStore(req);
-  const [found, queued] = await Promise.all([findMisdescribed(store._id), pendingCorrection(store._id)]);
-  res.json({ count: found.length, queued: Boolean(queued) });
+  const [found, branded, queued] = await Promise.all([findMisdescribed(store._id), findWrongBrand(store), pendingCorrection(store._id)]);
+  const ids = new Set([...found.map((f) => f.itemId), ...branded]);
+  res.json({ count: ids.size, wording: found.length, brand: branded.length, queued: Boolean(queued) });
 });
 
 /** Queue a batch that proposes just the wording fix for them. Never pushes: it waits for review in any mode. */
@@ -44,7 +45,8 @@ batchesRouter.post("/corrections", async (req, res) => {
   const store = await loadStore(req);
   if (req.body?.confirm !== true) throw new HttpError(400, "Please confirm creating the corrections");
   if (await pendingCorrection(store._id)) throw new HttpError(409, "The corrections are already queued");
-  const itemIds = (await findMisdescribed(store._id)).map((f) => f.itemId).slice(0, 200);
+  const [found, branded] = await Promise.all([findMisdescribed(store._id), findWrongBrand(store)]);
+  const itemIds = [...new Set([...found.map((f) => f.itemId), ...branded])].slice(0, 200);
   if (!itemIds.length) throw new HttpError(400, "No live listings need correcting");
   // not enqueue(): that would fold it into whichever batch is already running
   const job = await Job.create({ storeId: store._id, type: "batch", payload: { itemIds, trigger: "manual", correct: true }, status: "queued", runAt: new Date() });

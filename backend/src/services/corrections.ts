@@ -1,10 +1,13 @@
-/** Finds live listings that an earlier push misdescribed, and proposes the correction for review. */
+/** Finds live listings that an earlier push misdescribed or gave another store's name, and proposes the correction for review. */
 import type { Types } from "mongoose";
 import { buildCorrection, titleMisdescribes } from "../lib/correction";
 import { classifyPart, partLabel } from "../lib/partKind";
+import { MOTORSUPPLY_HTML, rebrand } from "../lib/rebrand";
 import { Listing } from "../models/Listing";
 import { Proposal } from "../models/Proposal";
+import type { ListingChanges } from "../lib/ebay/types";
 import type { StoreDocument } from "../models/Store";
+import { othersBrand, storeBrand } from "./branding";
 import type { PipelineDeps } from "./pipeline";
 
 /**
@@ -51,6 +54,42 @@ export async function findMisdescribed(storeId: Types.ObjectId, itemId?: string)
     .map(({ at: _at, ...f }) => f);
 }
 
+/** Live listings whose newest pushed description still shows MotorSupply Co's name in another store. */
+export async function findWrongBrand(store: StoreDocument): Promise<string[]> {
+  if (!othersBrand(store)) return [];
+  const brand = storeBrand(store);
+  const newest = await Proposal.aggregate<{ _id: string; id: Types.ObjectId; at?: Date }>([
+    { $match: { storeId: store._id, status: "pushed", "changes.description": { $exists: true } } },
+    { $project: { itemId: 1, pushedAt: 1 } },
+    { $sort: { pushedAt: -1, _id: -1 } },
+    { $group: { _id: "$itemId", id: { $first: "$_id" }, at: { $first: "$pushedAt" } } },
+  ]);
+  if (!newest.length) return [];
+  const wrong: string[] = [];
+  const candidates = Proposal.find({ _id: { $in: newest.map((n) => n.id) }, "changes.description": MOTORSUPPLY_HTML }).select("itemId changes.description").lean().cursor();
+  for await (const p of candidates) {
+    const html = String((p.changes as any).description);
+    if (rebrand(html, brand) !== html) wrong.push(p.itemId);
+  }
+  if (!wrong.length) return [];
+  const [active, handled] = await Promise.all([
+    Listing.find({ storeId: store._id, itemId: { $in: wrong }, active: true }).distinct("itemId"),
+    Proposal.find({
+      storeId: store._id,
+      itemId: { $in: wrong },
+      $or: [
+        { status: { $in: ["proposed", "approved"] }, "changes.description": { $exists: true } },
+        { status: "no_change", kind: "correction" },
+      ],
+    })
+      .select("itemId createdAt")
+      .lean(),
+  ]);
+  const at = new Map(newest.map((n) => [n._id, n.at]));
+  const live = new Set(active);
+  return wrong.filter((id) => live.has(id) && !handled.some((h) => h.itemId === id && (!at.get(id) || new Date((h as any).createdAt) > at.get(id)!)));
+}
+
 /** One listing of a correction batch: read it live from eBay and propose only the wording fix. */
 export async function processCorrection(store: StoreDocument, deps: PipelineDeps, batchId: Types.ObjectId, itemId: string) {
   const [source] = await findMisdescribed(store._id, itemId);
@@ -58,7 +97,14 @@ export async function processCorrection(store: StoreDocument, deps: PipelineDeps
   const { descriptionHtml, ...snapshot } = item;
   const { kind, changes, notes } = source
     ? buildCorrection(item, source.originalTitle)
-    : { kind: classifyPart(item), changes: {}, notes: ["correction: the last pushed title is already right"] };
+    : { kind: classifyPart(item), changes: {} as ListingChanges, notes: [] as string[] };
+  const html = changes.description ?? descriptionHtml ?? "";
+  const branded = othersBrand(store) ? rebrand(html, storeBrand(store)) : html;
+  if (branded !== html) {
+    changes.description = branded;
+    notes.push(`description: MotorSupply Co's name replaced with ${storeBrand(store).brandName}`);
+  }
+  if (!source && branded === html) notes.push("correction: nothing left to correct on this listing");
   const changed = Object.keys(changes).length > 0;
   await Proposal.create({
     storeId: store._id,
@@ -71,7 +117,8 @@ export async function processCorrection(store: StoreDocument, deps: PipelineDeps
     part: { ...kind, label: partLabel(kind) },
     suggestion: {
       title_reason: [
-        `Correction only - no price, specifics or shipping changes. Title before the wrong push: "${source?.originalTitle ?? ""}"`,
+        "Correction only - no price, specifics or shipping changes",
+        ...(source ? [`Title before the wrong push: "${source.originalTitle}"`] : []),
         ...notes.filter((n) => /by hand/.test(n)),
       ].join(". "),
     },

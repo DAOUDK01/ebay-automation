@@ -90,25 +90,28 @@ export function DescriptionBrandingCard({
           compatibility table and policy boxes are added around it. The new description shows on the review card before it goes to eBay.
         </p>
 
-        <div className="ml-11">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              for (const [k, v] of Object.entries(MOTORSUPPLY)) onChange(k as keyof DescriptionBrand, v);
-              toast.info("MotorSupply Co style applied - save settings to keep it");
-            }}
-          >
-            <span className="mr-1 inline-block h-3 w-3 rounded-sm bg-[#e11d2a]" />
-            <span className="mr-1 inline-block h-3 w-3 rounded-sm bg-[#0b0f19]" /> Use MotorSupply Co style
-          </Button>
-        </div>
+        {/* that store's own look: other stores must not carry its name */}
+        {/motor[\W_]*supply/i.test(fallbackName) && (
+          <div className="ml-11">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                for (const [k, v] of Object.entries(MOTORSUPPLY)) onChange(k as keyof DescriptionBrand, v);
+                toast.info("MotorSupply Co style applied - save settings to keep it");
+              }}
+            >
+              <span className="mr-1 inline-block h-3 w-3 rounded-sm bg-[#e11d2a]" />
+              <span className="mr-1 inline-block h-3 w-3 rounded-sm bg-[#0b0f19]" /> Use MotorSupply Co style
+            </Button>
+          </div>
+        )}
 
         <div className="ml-11 grid max-w-3xl gap-4 sm:grid-cols-2">
           <Field label="Brand name" hint={`Empty = ${fallbackName}`}>
             <input className="input" value={d.brandName} maxLength={80} placeholder={fallbackName} onChange={(e) => onChange("brandName", e.target.value)} />
           </Field>
-          <Field label="Highlighted word" hint='Shown in the accent colour, e.g. "Supply" in MotorSupply Co.'>
+          <Field label="Highlighted word" hint='Part of the brand name shown in the accent colour, e.g. "Parts" in Best Parts Co.'>
             <input className="input" value={d.brandHighlight ?? ""} maxLength={40} onChange={(e) => onChange("brandHighlight", e.target.value)} />
           </Field>
           <Color label="Accent colour" value={d.accentColor} fallback="#e11d2a" onChange={(v) => onChange("accentColor", v)} />

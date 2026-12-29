@@ -79,6 +79,13 @@ export function originalNotes(html?: string): string {
   return descriptionToText(html);
 }
 
+/** [before, the seller's own notes, after] of one of our A+ descriptions */
+export function splitNotes(html: string): [string, string, string] {
+  const a = html.indexOf(NOTES_START);
+  const b = html.indexOf(NOTES_END);
+  return a >= 0 && b > a ? [html.slice(0, a), html.slice(a, b), html.slice(b)] : [html, "", ""];
+}
+
 export const esc = (s: string) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 

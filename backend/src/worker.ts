@@ -10,6 +10,7 @@ import { Batch } from "./models/Batch";
 import { Job } from "./models/Job";
 import { resolveSettings, Store, type StoreDocument } from "./models/Store";
 import { monthSpend } from "./models/Usage";
+import { fixStoreBranding } from "./services/branding";
 import { enqueue, jobCancelled } from "./services/jobs";
 import { defaultDeps, pushProposals, runBatch, syncIfDue, syncListings } from "./services/pipeline";
 import { purgeStoreData } from "./services/storeData";
@@ -156,6 +157,7 @@ async function recoverStaleJobs() {
 
 async function main() {
   await connectDb();
+  await fixStoreBranding().catch((e) => logger.warn(`A+ branding: ${e?.message ?? e}`)); // before any batch runs
   logger.info(`worker ${WORKER_ID} started (poll ${env.workerPollSeconds}s)`);
   while (!shuttingDown) {
     try {

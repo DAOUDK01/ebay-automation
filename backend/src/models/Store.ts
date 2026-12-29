@@ -139,9 +139,10 @@ export const DEFAULT_SETTINGS: StoreSettings = {
 export function DEFAULT_DESCRIPTION(): StoreSettings["modules"]["description"] {
   return {
     enabled: true,
-    brandName: "MotorSupply Co",
-    brandHighlight: "Supply",
-    tagline: "Driving auto parts to you",
+    // each store's own name; never another store's branding here
+    brandName: "",
+    brandHighlight: "",
+    tagline: "",
     logoUrl: "",
     accentColor: "#e11d2a",
     darkColor: "#0b0f19",
@@ -185,6 +186,8 @@ const storeSchema = new Schema(
       lastError: { type: String, default: "" },
     },
     lastSyncAt: Date,
+    /** when the A+ branding was checked for another store's name (services/branding, once per store) */
+    brandingCheckedAt: Date,
     /** last time account_sync was scheduled (orders, messages, ...) */
     accountSyncAt: Date,
   },
@@ -218,14 +221,11 @@ export function resolveSettings(saved: Partial<StoreSettings> | undefined): Stor
   const out: StoreSettings = merge(DEFAULT_SETTINGS, saved);
   // store format changed: titles now end "OEM Used" (was "Used OEM")
   out.modules.title.template = migrateTitleTemplate(out.modules.title.template);
-  // first A+ version defaulted to a generic blue look; untouched -> store branding
+  // first A+ version defaulted to a generic blue look; untouched -> the current look
   const d = out.modules.description;
   if (d.accentColor.toLowerCase() === "#1e3a8a" && !d.brandName.trim()) {
     const def = DEFAULT_DESCRIPTION();
     Object.assign(d, {
-      brandName: def.brandName,
-      brandHighlight: def.brandHighlight,
-      tagline: def.tagline,
       accentColor: def.accentColor,
       darkColor: def.darkColor,
       badges: def.badges,

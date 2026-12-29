@@ -129,13 +129,13 @@ test("store branding: wordmark highlight, badges, footer, old blue defaults migr
     wordmark("MotorSupply Co", "supply", "#e11d2a").replace(/ style="[^"]*"/g, ""),
     "<span>Motor<span>Supply</span> Co</span>",
   );
-  const html = renderAplus(base);
+  const html = renderAplus({ ...base, brand: { ...base.brand, brandName: "MotorSupply Co", brandHighlight: "Supply" } });
   assert.ok(html.includes(">Supply</span>"));
   for (const t of ["Quality parts", "Fast shipping", "Wide selection", "Global delivery", "Thank you for your business.", "#0b0f19"]) assert.ok(html.includes(t), t);
   // a store saved with the first (generic blue) defaults gets the store look; customised ones are kept
   const old = { modules: { description: { ...brand, brandName: "", accentColor: "#1e3a8a", badges: undefined } } } as any;
   const d = resolveSettings(old).modules.description;
-  assert.equal(d.brandName, "MotorSupply Co");
+  assert.equal(d.brandName, "", "never another store's name");
   assert.equal(d.accentColor, "#e11d2a");
   assert.equal(d.badges.length, 4);
   const custom = resolveSettings({ modules: { description: { ...brand, brandName: "My Shop", accentColor: "#1e3a8a" } } } as any).modules.description;
