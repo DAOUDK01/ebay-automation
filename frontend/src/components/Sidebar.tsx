@@ -1,7 +1,7 @@
 "use client";
 import { Check, ChevronsUpDown, LogOut, PanelLeftClose, PanelLeftOpen, Plus, Store as StoreIcon, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { api, fetcher } from "@/lib/api";
@@ -285,10 +285,9 @@ function StoreSwitcher({ storeId, mini }: { storeId?: string; mini: boolean }) {
 }
 
 function UserMenu({ user, mini }: { user: User; mini: boolean }) {
-  const router = useRouter();
   async function logout() {
     await api("/auth/logout", { method: "POST" });
-    router.replace("/login");
+    window.location.replace("/login"); // a full page load: nothing of this person stays for the next one
   }
   const initials = (user.name || user.email).slice(0, 1).toUpperCase();
   if (mini) {

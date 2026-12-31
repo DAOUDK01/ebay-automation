@@ -1,13 +1,11 @@
 "use client";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import useSWR from "swr";
 import { api, fetcher } from "@/lib/api";
 import { Alert, Button } from "./ui";
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -23,10 +21,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     setLoading(true);
     try {
       await api(`/auth/${mode}`, { body: mode === "register" ? { email, password, name } : { email, password } });
-      router.replace("/stores");
+      // a full page load: the app still remembers "not signed in" from before, and would come straight back here
+      window.location.replace("/");
     } catch (err: any) {
       setError(err.message);
-    } finally {
       setLoading(false);
     }
   }
