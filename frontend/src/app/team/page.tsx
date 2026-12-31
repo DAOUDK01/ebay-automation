@@ -1,299 +1,207 @@
 "use client";
-import { ChevronLeft, ChevronRight, Moon, Settings2, Sun, UserCheck, UserPlus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Moon, Sun, X } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
-import useSWR, { mutate as mutateAll } from "swr";
-import { confirmDialog } from "@/components/confirm";
-import { toast } from "@/components/toast";
-import { Alert, Badge, Button, Card, cx, Loading, PageHeader, Stat, Table } from "@/components/ui";
-import { api, fetcher, timeAgo } from "@/lib/api";
-import { addDays, clock, dayLabel, duration, SHIFT_LABEL, type Attendance, type Shift, type ShiftKey, type ShiftStatus, type TeamBoard, type TeamPerson } from "@/lib/team";
+import { useEffect, useRef, useState } from "react";
+import useSWR from "swr";
+import { Led, ORDER, PlaceText, STATUS } from "@/components/team/bits";
+import { Alert, Button, Card, cx, Loading, Stat } from "@/components/ui";
+import { fetcher, timeAgo } from "@/lib/api";
+import { live } from "@/lib/live";
+import { addDays, clock, dayLabel, duration, SHIFT_LABEL, type Attendance, type Shift, type ShiftStatus, type TeamBoard } from "@/lib/team";
 
-const STATUS: Record<ShiftStatus, { label: string; color: "green" | "gray" | "yellow" | "red" | "blue" }> = {
-  active: { label: "Active", color: "green" },
-  out: { label: "Checked out", color: "gray" },
-  no_checkout: { label: "Didn't check out", color: "yellow" },
-  upcoming: { label: "Not started", color: "gray" },
-  due: { label: "Expected now", color: "blue" },
-  late: { label: "Not checked in", color: "red" },
-  missed: { label: "Didn't check in", color: "red" },
-};
-/** who needs attention first */
-const ORDER: ShiftStatus[] = ["late", "missed", "due", "active", "no_checkout", "out", "upcoming"];
+type Row = Shift["people"][number];
 
 export default function TeamPage() {
   /** "" = now */
   const [day, setDay] = useState("");
-  const [times, setTimes] = useState(false);
-  const { data, error, mutate } = useSWR<TeamBoard>(day ? `/team?day=${day}` : "/team", fetcher, { refreshInterval: 30_000, keepPreviousData: true });
-
-  async function place(p: TeamPerson, shift: ShiftKey | null) {
-    if (shift && p.shift && !(await confirmDialog(`Move ${p.name} to the ${SHIFT_LABEL[shift].toLowerCase()}?`, { confirmLabel: "Move" }))) return;
-    if (!shift && !(await confirmDialog(`Take ${p.name} out of the shift?\n\nTheir past check-ins stay.`, { confirmLabel: "Take out" }))) return;
-    try {
-      await api(`/team/members/${p.id}`, { method: "PUT", body: { shift } });
-      toast.success(shift ? `${p.name} is in the ${SHIFT_LABEL[shift].toLowerCase()}` : `${p.name} is in no shift`);
-    } catch (e: any) {
-      toast.error(e.message);
-    }
-    await mutate();
-    void mutateAll("/team/me");
-  }
+  const { data, error } = useSWR<TeamBoard>(day ? `/team?day=${day}` : "/team", fetcher, { ...live(30_000), keepPreviousData: true });
+  const [shown, setShown] = useState<{ id: string; shift: string } | null>(null);
 
   if (error && !data) return <Alert>{error.message}</Alert>;
   if (!data) return <Loading />;
   const all = data.shifts.flatMap((s) => s.people);
   const count = (...st: ShiftStatus[]) => all.filter((p) => st.includes(p.status)).length;
   const go = (d: string) => setDay(d >= data.today ? "" : d);
+  const shift = data.shifts.find((s) => s.key === shown?.shift);
+  const person = shift?.people.find((p) => p.id === shown?.id);
 
   return (
-    <>
-      <PageHeader
-        title="Team"
-        icon={UserCheck}
-        description="Who works in which shift, and who is checked in. All times are Pakistan time."
-        className="!mb-4"
-        actions={
-          <>
-            <div className="flex items-center gap-1">
-              <Button size="sm" variant="ghost" aria-label="The day before" onClick={() => go(addDays(day || data.today, -1))}>
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <input type="date" aria-label="Show a day" className="input w-auto" max={data.today} value={day || data.today} onChange={(e) => e.target.value && go(e.target.value)} />
-              <Button size="sm" variant="ghost" aria-label="The day after" disabled={!day} onClick={() => go(addDays(day, 1))}>
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
-            <Button size="sm" variant={day ? "primary" : "secondary"} disabled={!day} onClick={() => setDay("")}>
-              Now
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => setTimes((v) => !v)}>
-              <Settings2 className="h-4 w-4" /> Shift times
-            </Button>
-          </>
-        }
-      />
-      <div className="space-y-6">
-        {error && <Alert kind="warning">Couldn&apos;t refresh: {error.message}</Alert>}
-        {times && <TimesForm board={data} onDone={() => (setTimes(false), void mutate())} onCancel={() => setTimes(false)} />}
-        {!day && (
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <Stat label="Active" value={count("active")} tone="green" />
-            <Stat label="Not checked in" value={count("late", "missed", "due")} tone={count("late", "missed") ? "red" : "default"} hint="Their shift has started" />
-            <Stat label="Checked out" value={count("out")} hint={count("no_checkout") ? `${count("no_checkout")} didn't check out` : undefined} />
-            <Stat label="Came late" value={all.filter((p) => p.lateMin > 0).length} hint={`More than ${data.lateAfterMin} minutes after the start`} />
-          </div>
-        )}
-        {data.shifts.map((s) => (
-          <ShiftCard key={s.key} s={s} live={!day} unplaced={data.unplaced} onPlace={place} />
-        ))}
-        {!day && (
-          <Card title={`Not in a shift (${data.unplaced.length})`} subtitle="Everybody with a login. They can check in once they are in a shift." bodyClassName="px-5 py-2">
-            {data.unplaced.length ? (
-              <ul className="divide-y divide-slate-100">
-                {data.unplaced.map((p) => (
-                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
-                    <Person p={p} />
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="secondary" onClick={() => place(p, "morning")}>
-                        <Sun className="h-3.5 w-3.5" /> Morning
-                      </Button>
-                      <Button size="sm" variant="secondary" onClick={() => place(p, "evening")}>
-                        <Moon className="h-3.5 w-3.5" /> Evening
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="py-3 text-sm text-slate-500">
-                Everybody is in a shift. New logins are made under{" "}
-                <Link href="/users" className="text-brand-700 hover:underline">
-                  Users
-                </Link>
-                .
-              </p>
-            )}
-          </Card>
-        )}
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm font-medium text-slate-700">{day ? dayLabel(day) : "Right now"}</p>
+        <div className="flex items-center gap-1">
+          <Button size="sm" variant="ghost" aria-label="The day before" onClick={() => go(addDays(day || data.today, -1))}>
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+          <input type="date" aria-label="Show a day" className="input w-auto" max={data.today} value={day || data.today} onChange={(e) => e.target.value && go(e.target.value)} />
+          <Button size="sm" variant="ghost" aria-label="The day after" disabled={!day} onClick={() => go(addDays(day, 1))}>
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+          <Button size="sm" variant={day ? "primary" : "secondary"} disabled={!day} onClick={() => setDay("")}>
+            Now
+          </Button>
+        </div>
       </div>
-    </>
+      {error && <Alert kind="warning">Couldn&apos;t refresh: {error.message}</Alert>}
+      {!day && (
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <Stat label="Active" value={count("active")} tone="green" />
+          <Stat label="Not checked in" value={count("late", "missed", "due")} tone={count("late", "missed") ? "red" : "default"} hint="Their shift has started" />
+          <Stat label="Checked out" value={count("out")} hint={count("no_checkout") ? `${count("no_checkout")} didn't check out` : undefined} />
+          <Stat label="Came late" value={all.filter((p) => p.lateMin > 0).length} hint={`More than ${data.lateAfterMin} minutes after the start`} />
+        </div>
+      )}
+      {data.shifts.map((s) => (
+        <ShiftPanel key={s.key} s={s} live={!day} onShow={(id) => setShown({ id, shift: s.key })} />
+      ))}
+      {!day && data.unplaced.length > 0 && (
+        <p className="text-sm text-slate-500">
+          Not in a shift: {data.unplaced.map((p) => p.name).join(", ")}.{" "}
+          <Link href="/team/shifts" className="font-medium text-brand-700 hover:underline">
+            Put them in a shift
+          </Link>
+        </p>
+      )}
+      {shift && person && <Details p={person} s={shift} live={!day} onClose={() => setShown(null)} />}
+    </div>
   );
 }
 
-const Person = ({ p }: { p: TeamPerson }) => (
-  <div className="min-w-0">
-    <div className="font-medium text-slate-900">
-      {p.name} {p.admin && <span className="text-xs font-normal text-slate-500">Admin</span>}
-      {!p.on && <span className="text-xs font-normal text-slate-500">Login turned off</span>}
-    </div>
-    <div className="truncate text-xs text-slate-500">{p.email}</div>
-  </div>
-);
-
-function ShiftCard({ s, live, unplaced, onPlace }: { s: Shift; live: boolean; unplaced: TeamPerson[]; onPlace: (p: TeamPerson, shift: ShiftKey | null) => void }) {
+function ShiftPanel({ s, live, onShow }: { s: Shift; live: boolean; onShow: (id: string) => void }) {
   const people = [...s.people].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.name.localeCompare(b.name));
   const active = people.filter((p) => p.status === "active").length;
-  const [add, setAdd] = useState("");
-  const adding = unplaced.find((p) => p.id === add);
   return (
     <Card
       title={SHIFT_LABEL[s.key]}
       icon={s.key === "morning" ? Sun : Moon}
-      subtitle={`${dayLabel(s.day)}, ${clock(s.startsAt)} to ${clock(s.endsAt)}${live && people.length ? ` · ${active} of ${people.length} active` : ""}`}
-      bodyClassName="p-0"
-      actions={
-        live &&
-        unplaced.length > 0 && (
-          <div className="flex items-center gap-2">
-            <select
-              className="input w-auto"
-              aria-label={`Add somebody to the ${SHIFT_LABEL[s.key].toLowerCase()}`}
-              value={adding ? add : ""}
-              onChange={(e) => setAdd(e.target.value)}
-            >
-              <option value="">Add a person</option>
-              {unplaced.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <Button size="sm" variant="secondary" disabled={!adding} onClick={() => adding && onPlace(adding, s.key)}>
-              <UserPlus className="h-3.5 w-3.5" /> Add
-            </Button>
-          </div>
-        )
-      }
+      subtitle={`${dayLabel(s.day)}, ${clock(s.startsAt)} to ${clock(s.endsAt)}`}
+      actions={live && people.length > 0 && <span className="text-xs font-medium text-slate-600">{`${active} of ${people.length} active`}</span>}
+      bodyClassName="p-4"
     >
       {people.length ? (
-        <Table bare>
-          <thead>
-            <tr>
-              <th className="table-th">Person</th>
-              <th className="table-th">Status</th>
-              <th className="table-th">Check-in</th>
-              <th className="table-th">Check-out</th>
-              <th className="table-th">Hours</th>
-              {live && <th className="table-th">Last used the Hub</th>}
-              {live && <th className="table-th">Shift</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {people.map((p) => (
-              <tr key={p.id}>
-                <td className="table-td">
-                  <Person p={p} />
-                </td>
-                <td className="table-td">
-                  <Badge color={STATUS[p.status].color}>{STATUS[p.status].label}</Badge>
-                </td>
-                <td className="table-td whitespace-nowrap">
-                  {clock(p.checkInAt)}
-                  {p.lateMin > 0 && <div className="text-xs text-rose-700">{duration(p.lateMin)} late</div>}
-                </td>
-                <td className="table-td whitespace-nowrap">
-                  {clock(p.checkOutAt)}
-                  {p.periods.length > 1 && <Breaks p={p} />}
-                </td>
-                <td className="table-td whitespace-nowrap tabular-nums">{p.checkInAt ? <Hours p={p} /> : "—"}</td>
-                {live && (
-                  <td className="table-td whitespace-nowrap">
-                    <LastUsed p={p} />
-                  </td>
-                )}
-                {live && (
-                  <td className="table-td">
-                    <select className="input w-auto" aria-label={`Shift of ${p.name}`} value={s.key} onChange={(e) => onPlace(p, (e.target.value || null) as ShiftKey | null)}>
-                      <option value="morning">Morning</option>
-                      <option value="evening">Evening</option>
-                      <option value="">Take out</option>
-                    </select>
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </Table>
+        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {people.map((p) => (
+            <li key={p.id}>
+              <Tile p={p} onShow={() => onShow(p.id)} />
+            </li>
+          ))}
+        </ul>
       ) : (
-        <p className="px-5 py-6 text-sm text-slate-500">{live ? "Nobody is in this shift yet." : "Nothing recorded for this shift."}</p>
+        <p className="px-1 py-2 text-sm text-slate-500">{live ? "Nobody is in this shift yet." : "Nothing recorded for this shift."}</p>
       )}
     </Card>
   );
 }
 
-/** a check-in without a check-out, other than the one they are working on */
-const forgotten = (p: Attendance, i: number) => !p.periods[i].out && !(p.status === "active" && i === p.periods.length - 1);
-
-function Hours({ p }: { p: Attendance }) {
-  if (!p.periods.some((_, i) => forgotten(p, i))) return <>{duration(p.workedMin)}</>;
-  return <>{p.workedMin ? `${duration(p.workedMin)} + unknown` : "Unknown"}</>;
-}
-
-const Breaks = ({ p }: { p: Attendance }) => (
-  <details className="text-xs text-slate-500">
-    <summary className="cursor-pointer">Checked in {p.periods.length} times</summary>
-    {p.periods.map((x, i) => (
-      <div key={x.in}>
-        {clock(x.in)} to {x.out ? clock(x.out) : forgotten(p, i) ? "unknown" : "now"}
-      </div>
-    ))}
-  </details>
-);
-
-function LastUsed({ p }: { p: Attendance }) {
-  if (p.status !== "active" || !p.lastSeenAt) return <span className="text-slate-400">—</span>;
-  const min = (Date.now() - Date.parse(p.lastSeenAt)) / 60_000;
-  return <span className={cx(min < 15 ? "text-slate-600" : "font-medium text-amber-700")}>{min < 3 ? "Just now" : timeAgo(p.lastSeenAt)}</span>;
-}
-
-function TimesForm({ board, onDone, onCancel }: { board: TeamBoard; onDone: () => void; onCancel: () => void }) {
-  const [t, setT] = useState(() => Object.fromEntries(board.shifts.map((s) => [s.key, { start: s.start, end: s.end }])) as Record<ShiftKey, { start: string; end: string }>);
-  const [late, setLate] = useState(String(board.lateAfterMin));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      await api("/team/settings", { method: "PUT", body: { ...t, lateAfterMin: Number(late) } });
-      toast.success("Shift times saved");
-      onDone();
-    } catch (err: any) {
-      setError(err.message);
-      setBusy(false);
-    }
-  }
+function Tile({ p, onShow }: { p: Row; onShow: () => void }) {
   return (
-    <Card title="Shift times" subtitle="Pakistan time. Check-ins already recorded keep the times they were made under.">
-      <form onSubmit={save} className="space-y-4">
-        {error && <Alert>{error}</Alert>}
-        <div className="grid gap-4 md:grid-cols-3">
-          {(["morning", "evening"] as const).map((k) => (
-            <fieldset key={k}>
-              <legend className="label">{SHIFT_LABEL[k]}</legend>
-              <div className="flex items-center gap-2">
-                <input type="time" required aria-label={`${SHIFT_LABEL[k]} starts`} className="input" value={t[k].start} onChange={(e) => setT({ ...t, [k]: { ...t[k], start: e.target.value } })} />
-                <span className="text-sm text-slate-500">to</span>
-                <input type="time" required aria-label={`${SHIFT_LABEL[k]} ends`} className="input" value={t[k].end} onChange={(e) => setT({ ...t, [k]: { ...t[k], end: e.target.value } })} />
-              </div>
-            </fieldset>
-          ))}
-          <label className="block">
-            <span className="label">Late after (minutes)</span>
-            <input type="number" required min={0} max={120} className="input" value={late} onChange={(e) => setLate(e.target.value)} />
-          </label>
-        </div>
-        <div className="flex gap-2">
-          <Button type="submit" loading={busy}>
-            Save
-          </Button>
-          <Button type="button" variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
-        </div>
-      </form>
-    </Card>
+    <button
+      type="button"
+      onClick={onShow}
+      className="flex h-full w-full flex-col gap-3 rounded-lg border border-slate-900/5 bg-white/70 p-4 text-left transition hover:border-brand-300 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+    >
+      <span className="flex w-full items-center gap-3">
+        <Led status={p.status} />
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">{p.name}</span>
+        {!p.on && <span className="shrink-0 text-xs text-slate-500">Login turned off</span>}
+        <span className={cx("shrink-0 text-xs font-medium", STATUS[p.status].text)}>{STATUS[p.status].label}</span>
+      </span>
+      <span className="grid w-full grid-cols-3 gap-2 text-xs text-slate-500">
+        <Small label="In" value={clock(p.checkInAt)} note={p.lateMin > 0 ? `${duration(p.lateMin)} late` : ""} />
+        <Small label="Out" value={clock(p.checkOutAt)} />
+        <Small label="Hours" value={p.checkInAt ? hours(p) : "—"} />
+      </span>
+    </button>
   );
 }
+const Small = ({ label, value, note }: { label: string; value: string; note?: string }) => (
+  <span className="min-w-0">
+    <span className="block">{label}</span>
+    <span className="block text-sm font-medium tabular-nums text-slate-800">{value}</span>
+    {note && <span className="block text-amber-700">{note}</span>}
+  </span>
+);
+
+/** a check-in without a check-out, other than the one they are working on */
+const forgotten = (p: Attendance, i: number) => !p.periods[i].out && !(p.status === "active" && i === p.periods.length - 1);
+const hours = (p: Attendance) => (!p.periods.some((_, i) => forgotten(p, i)) ? duration(p.workedMin) : p.workedMin ? `${duration(p.workedMin)} + unknown` : "Unknown");
+
+function Details({ p, s, live, onClose }: { p: Row; s: Shift; live: boolean; onClose: () => void }) {
+  const box = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = box.current;
+    if (d && !d.open) d.showModal();
+  }, []);
+  const quiet = p.lastSeenAt ? (Date.now() - Date.parse(p.lastSeenAt)) / 60_000 : 0;
+  return (
+    <dialog
+      ref={box}
+      onClose={onClose}
+      onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+      aria-label={`${p.name}, ${SHIFT_LABEL[s.key]}`}
+      className="fixed inset-y-0 left-auto right-0 !m-0 h-full max-h-none w-full max-w-md bg-white p-0 shadow-xl backdrop:bg-slate-900/30"
+    >
+      <div className="flex min-h-full flex-col">
+        <header className="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-5">
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold text-slate-900">{p.name}</h2>
+            <p className="truncate text-sm text-slate-500">{p.email}{!p.on && " · Login turned off"}</p>
+          </div>
+          <button type="button" aria-label="Close" onClick={() => box.current?.close()} className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100">
+            <X className="h-5 w-5" />
+          </button>
+        </header>
+        <div className="flex-1 space-y-6 px-6 py-5 text-sm">
+          <div>
+            <p className={cx("flex items-center gap-3 font-medium", STATUS[p.status].text)}>
+              <Led status={p.status} /> {STATUS[p.status].label}
+            </p>
+            <p className="mt-1 text-slate-500">
+              {SHIFT_LABEL[s.key]}, {dayLabel(s.day)}, {clock(s.startsAt)} to {clock(s.endsAt)}
+            </p>
+          </div>
+          <dl className="space-y-2.5">
+            <Fact label="Hours" value={p.checkInAt ? hours(p) : "—"} />
+            <Fact label="Late" value={p.lateMin ? duration(p.lateMin) : p.checkInAt ? "No" : "—"} />
+            {live && p.status === "active" && p.lastSeenAt && <Fact label="Last used the Hub" value={quiet < 3 ? "Just now" : timeAgo(p.lastSeenAt)} warn={quiet >= 15} />}
+          </dl>
+          <div>
+            <h3 className="font-medium text-slate-900">Check-ins</h3>
+            {p.periods.length ? (
+              <ol className="mt-2 divide-y divide-slate-100">
+                {p.periods.map((x, i) => (
+                  <li key={x.in} className="py-2.5">
+                    <p className="tabular-nums text-slate-800">
+                      {clock(x.in)} to {x.out ? clock(x.out) : forgotten(p, i) ? "unknown (didn't check out)" : "now"}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Location: <PlaceText place={x.place} error={x.placeError} since={x.in} />
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="mt-2 text-slate-500">None for this shift.</p>
+            )}
+          </div>
+        </div>
+        <footer className="flex flex-wrap gap-4 border-t border-slate-100 px-6 py-4 text-sm font-medium text-brand-700">
+          <Link href="/team/summary" className="hover:underline">
+            Summary
+          </Link>
+          {p.on && (
+            <Link href="/team/shifts" className="hover:underline">
+              Change shift or days off
+            </Link>
+          )}
+        </footer>
+      </div>
+    </dialog>
+  );
+}
+const Fact = ({ label, value, warn }: { label: string; value: string; warn?: boolean }) => (
+  <div className="flex justify-between gap-4">
+    <dt className="text-slate-500">{label}</dt>
+    <dd className={cx("font-medium tabular-nums", warn ? "text-amber-700" : "text-slate-900")}>{value}</dd>
+  </div>
+);

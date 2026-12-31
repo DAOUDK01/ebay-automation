@@ -28,7 +28,19 @@ const attendanceSchema = new Schema(
     closesAt: { type: Date, required: true },
     lateMin: { type: Number, default: 0 },
     /** more than one when they went out and came back */
-    periods: [new Schema({ in: { type: Date, required: true }, out: { type: Date, default: null } }, { _id: false })],
+    periods: [
+      new Schema(
+        {
+          in: { type: Date, required: true },
+          out: { type: Date, default: null },
+          /** where they were at that check-in, if they shared it: `accuracy` in metres, `at` when it was read */
+          place: { type: new Schema({ lat: Number, lng: Number, accuracy: Number, at: Date }, { _id: false }), default: undefined },
+          /** why there is no place: "denied" (they said no) or "unavailable" */
+          placeError: { type: String, default: undefined },
+        },
+        { _id: false },
+      ),
+    ],
     /** the check-in they are working on; null after a check-out, or once a forgotten one was given up */
     openSince: { type: Date, default: null },
     /** last mouse or keyboard use in the Hub while checked in */

@@ -19,6 +19,7 @@ import { callsRouter } from "./calls/routes";
 import { customersRouter } from "./customers/routes";
 import { quotesRouter } from "./quotes/routes";
 import { teamRouter } from "./team/routes";
+import { dashboardRouter } from "./dashboard/routes";
 
 export function createApp() {
   const app = express();
@@ -53,6 +54,7 @@ export function createApp() {
   app.use("/api/calls", requireAuth, callsRouter()); // the dialer
   app.use("/api/quotes", requireAuth, quotesRouter()); // quotations and tax invoices
   app.use("/api/team", requireAuth, teamRouter()); // shifts, check-in and check-out
+  app.use("/api/dashboard", requireAuth, dashboardRouter()); // the start page
   mountModules(app); // orders, returns, messages, ... (src/modules/*)
   app.use("/api/stores", requireAuth, storeRoutes);
 

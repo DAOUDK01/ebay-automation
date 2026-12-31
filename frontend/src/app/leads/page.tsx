@@ -37,9 +37,9 @@ function Leads() {
   const params = useSearchParams();
   const selected = params.get("id") ?? "";
   const { admin } = useMe();
-  const [status, setStatus] = useState("open");
+  const [status, setStatus] = useState(params.get("status") ?? "open"); // "?status=new&assignee=Ali" from their dashboard
   const [availability, setAvailability] = useState("");
-  const [assignee, setAssignee] = useState("");
+  const [assignee, setAssignee] = useState(params.get("assignee") ?? "");
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -118,7 +118,7 @@ function Leads() {
             <select className="input w-auto" value={assignee} onChange={(e) => (setAssignee(e.target.value), setPage(1))}>
               <option value="">Anyone</option>
               <option value="-">Unassigned</option>
-              {team.map((p) => (
+              {[...new Set([...team, ...(assignee && assignee !== "-" ? [assignee] : [])])].map((p) => (
                 <option key={p}>{p}</option>
               ))}
             </select>

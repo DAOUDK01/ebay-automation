@@ -106,6 +106,7 @@ function allRoutes(): string[] {
     ["calls/routes.ts", "/calls"],
     ["quotes/routes.ts", "/quotes"],
     ["team/routes.ts", "/team"],
+    ["dashboard/routes.ts", "/dashboard"],
     ["routes/stores.ts", "/stores"],
     ["routes/users.ts", "/users"],
     ...MODULES.filter((m) => m.router).flatMap((m) => readdirSync(path.join(src, "modules", m.key)).map((f) => [`modules/${m.key}/${f}`, `/stores/:id/${m.key}`] as [string, string])),
@@ -142,6 +143,7 @@ test("a member may use these routes and no others; without a login none", async 
   assert.deepEqual(open, [
     "GET /calls", "GET /calls/contacts", "GET /calls/line", "GET /calls/settings", "GET /calls/who",
     "GET /customers", "GET /customers/:id", "GET /customers/followups", "GET /customers/lookup", "GET /customers/pipeline",
+    "GET /dashboard",
     "GET /leads", "GET /leads/:id", "GET /leads/settings",
     "GET /master/listings", "GET /master/search", "GET /master/summary", "GET /master/vehicle", "GET /master/vehicle/options",
     "GET /quotes", "GET /quotes/:id", "GET /quotes/settings",
@@ -152,7 +154,7 @@ test("a member may use these routes and no others; without a login none", async 
     "POST /leads", "POST /leads/:id/recheck",
     "POST /master/bulk", "POST /master/listings/:id/:id/details", "POST /master/research",
     "POST /quotes", "POST /quotes/:id/duplicate", "POST /quotes/:id/invoice", "POST /quotes/:id/paid",
-    "POST /team/me/check-in", "POST /team/me/check-out", "POST /team/me/seen",
+    "POST /team/me/check-in", "POST /team/me/check-out", "POST /team/me/place", "POST /team/me/seen",
   ]);
   // the same page under another spelling
   for (const p of ["/customers/export.csv", "/Customers/Report", "/customers/report/", "/customers/%72eport", "//users", "/users/"]) {

@@ -94,3 +94,6 @@ export function minutesWorked(a: Attended, now: Date): number {
   const ms = a.periods.reduce((sum, p, i) => sum + Math.max(0, (p.out ?? (working && i === a.periods.length - 1 ? now : p.in)).getTime() - p.in.getTime()), 0);
   return Math.floor(ms / 60_000);
 }
+
+/** "7 h 05 min" */
+export const duration = (min: number) => `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min`;

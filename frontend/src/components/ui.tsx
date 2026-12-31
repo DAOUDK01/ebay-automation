@@ -152,7 +152,7 @@ export function Card({
   bodyClassName?: string;
 }) {
   return (
-    <section className={cx("rounded-xl border border-slate-200 bg-white shadow-sm", className)}>
+    <section className={cx("surface rounded-xl border border-slate-200 bg-white shadow-sm", className)}>
       {(title || actions) && (
         <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -279,7 +279,7 @@ export function Stat({
       {hint && <div className="mt-1 text-xs text-slate-500">{hint}</div>}
     </>
   );
-  const cls = "block rounded-xl border border-slate-200 bg-white p-4 shadow-sm";
+  const cls = "surface block rounded-xl border border-slate-200 bg-white p-4 shadow-sm";
   return href ? (
     <Link
       href={href}

@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { api, fetcher } from "@/lib/api";
-import { globalNav, MEMBER_HOME, STORE_NAV, isActive, storeHref, type NavItem } from "@/lib/nav";
+import { globalNav, HOME, STORE_NAV, isActive, storeHref, type NavItem } from "@/lib/nav";
 import type { Counts, ModuleInfo, Store, User } from "@/lib/types";
 import { cx } from "./ui";
 
@@ -44,7 +44,7 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
       <div className="flex h-full flex-col bg-slate-900 text-slate-300">
         {/* brand */}
         <div className={cx("flex h-14 shrink-0 items-center gap-2 border-b border-white/10", mini ? "justify-center px-2" : "px-4")}>
-          <Link href={admin ? "/stores" : MEMBER_HOME} className="flex min-w-0 items-center gap-2">
+          <Link href={HOME} className="flex min-w-0 items-center gap-2">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 text-xs font-bold text-white shadow-sm ring-1 ring-inset ring-white/10">
               PB
             </span>

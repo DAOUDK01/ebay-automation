@@ -20,6 +20,10 @@ const userSchema = new Schema(
     /** "morning" or "evening" (team/shifts.ts), and since when */
     shift: { type: String, default: null },
     shiftSince: { type: Date, default: null },
+    /** weekly days off (0 = Sunday), each list from a day on */
+    offDays: { type: [new Schema({ from: String, days: [Number] }, { _id: false })], default: undefined },
+    /** an admin has seen the team alerts up to here */
+    teamAlertsSeenAt: { type: Date, default: null },
     /** earlier times in a shift: who should have come on a past day */
     shiftHistory: { type: [new Schema({ shift: String, from: Date, to: Date }, { _id: false })], default: undefined },
   },

@@ -1,7 +1,8 @@
 "use client";
 import { CalendarCheck, Check } from "lucide-react";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { AgentFilter, Heat } from "@/components/customers/bits";
 import { useTeam } from "@/components/customers/CustomerForm";
@@ -12,7 +13,17 @@ import { api, fetcher, timeAgo } from "@/lib/api";
 import { addDays, dayText, stageOf, type CrmCard, type FollowUps } from "@/lib/customers";
 
 export default function FollowUpsPage() {
-  const [agent, setAgent] = useState("");
+  return (
+    <Suspense fallback={<SkeletonTable rows={6} cols={3} />}>
+      <List />
+    </Suspense>
+  );
+}
+
+function List() {
+  // "?assignee=Ali" from their dashboard
+  const params = useSearchParams();
+  const [agent, setAgent] = useState(params.get("assignee") ?? "");
   const team = useTeam(agent === "-" ? "" : agent);
   const { data, error, mutate } = useSWR<FollowUps>(`/customers/followups${agent ? `?assignee=${encodeURIComponent(agent)}` : ""}`, fetcher, { keepPreviousData: true, refreshInterval: 60_000 });
   const [busy, setBusy] = useState("");

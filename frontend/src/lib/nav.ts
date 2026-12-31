@@ -97,25 +97,28 @@ export const STORE_NAV: NavSection[] = [
 ];
 
 export const GLOBAL_NAV: NavItem[] = [
+  { label: "Dashboard", icon: LayoutDashboard, path: "/dashboard", description: "Your day at a glance, and your check-in" },
   { label: "All stores", icon: Store, path: "/stores" },
   { label: "Master Inventory", icon: Warehouse, path: "/inventory", description: "Stock and fitment across all accounts and vendors" },
   { label: "Leads", icon: Inbox, path: "/leads", description: "WhatsApp part requests, read by AI and checked against our stock" },
   { label: "CRM", icon: Users, path: "/customers", memberPath: "/customers/pipeline", description: "Every lead and customer: team progress, pipeline, follow-ups and reports" },
   { label: "Calls", icon: Phone, path: "/calls", description: "Call customers and vendors, and see every call the team made" },
   { label: "Quotations", icon: FileText, path: "/quotes", description: "Quotations and tax invoices for customers" },
-  { label: "Team", icon: UserCheck, path: "/team", description: "Shifts, and who is checked in" },
+  { label: "Team", icon: UserCheck, path: "/team", description: "Who is checked in, summaries, shifts and days off" },
   { label: "Users", icon: UserCog, path: "/users", description: "Who can sign in, and what they can open" },
 ];
 
 /** The pages a WATI member can open. The server has its own list (backend lib/access.ts) and refuses the rest anyway. */
 const MEMBER_PAGES = [
+  /^\/dashboard$/,
   /^\/inventory(\/(vehicle|bulk|listings))?$/,
   /^\/leads$/,
   /^\/customers\/(pipeline|followups|all|[0-9a-f]{24})$/,
   /^\/calls(\/history)?$/,
   /^\/quotes(\/[0-9a-f]{24})?$/,
 ];
-export const MEMBER_HOME = "/leads";
+/** where everybody starts */
+export const HOME = "/dashboard";
 export const memberMayOpen = (path: string) => MEMBER_PAGES.some((p) => p.test(path));
 
 /** the menu of a person, with the address each item opens */

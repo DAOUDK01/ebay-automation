@@ -4,10 +4,11 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import useSWR from "swr";
 import { ApiError, fetcher } from "@/lib/api";
-import { GLOBAL_NAV, MEMBER_HOME, memberMayOpen } from "@/lib/nav";
+import { GLOBAL_NAV, HOME, memberMayOpen } from "@/lib/nav";
 import type { User } from "@/lib/types";
-import { ShiftClock, ShiftReminder } from "./ShiftClock";
+import { ShiftReminder } from "./CheckIn";
 import { Sidebar } from "./Sidebar";
+import { TeamBell } from "./TeamBell";
 import { Kbd, Spinner, cx } from "./ui";
 
 const COLLAPSE_KEY = "lo.sidebarCollapsed";
@@ -15,8 +16,9 @@ const COLLAPSE_KEY = "lo.sidebarCollapsed";
 /**
  * Wraps every signed-in page: checks the session, renders the sidebar + top bar.
  * `header` is shown in the top bar (page title / breadcrumbs), `actions` on its right.
+ * `ambient`: a soft light behind the page, and cards of glass on it.
  */
-export function AppShell({ children, header, actions }: { children: ReactNode; header?: ReactNode; actions?: ReactNode }) {
+export function AppShell({ children, header, actions, ambient }: { children: ReactNode; header?: ReactNode; actions?: ReactNode; ambient?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams<{ id?: string }>();
@@ -52,10 +54,10 @@ export function AppShell({ children, header, actions }: { children: ReactNode; h
     if (error instanceof ApiError && error.status === 401) router.replace("/login");
   }, [error, router]);
 
-  // a member on a page that isn't for them (also "/", the start page of admins): to the nearest one that is
+  // a member on a page that isn't for them (an old link or bookmark): to the nearest one that is
   const notHere = data?.user.role === "wati" && !memberMayOpen(pathname);
   useEffect(() => {
-    if (notHere) router.replace(GLOBAL_NAV.find((i) => i.path === pathname)?.memberPath ?? MEMBER_HOME);
+    if (notHere) router.replace(GLOBAL_NAV.find((i) => i.path === pathname)?.memberPath ?? HOME);
   }, [notHere, pathname, router]);
 
   if (isLoading || !data || notHere) {
@@ -77,10 +79,11 @@ export function AppShell({ children, header, actions }: { children: ReactNode; h
 
   return (
     <div
-      className="min-h-screen bg-slate-50"
+      className={cx("min-h-screen bg-slate-50", ambient && "ambient")}
       // fixed bottom bars (save bars) use this to start right of the sidebar
       style={{ ["--sidebar-w" as string]: collapsed ? "4.5rem" : "16rem" }}
     >
+      {ambient && <div aria-hidden className="ambient-light" />}
       <Sidebar
         user={data.user}
         storeId={storeId}
@@ -100,10 +103,10 @@ export function AppShell({ children, header, actions }: { children: ReactNode; h
           </button>
           <div className="min-w-0 flex-1">{header}</div>
           <QuickLookup />
-          <ShiftClock user={data.user} />
+          {data.user.role === "admin" && <TeamBell />}
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </header>
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main className={cx("mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8", ambient && "relative")}>
           <ShiftReminder />
           {children}
         </main>
