@@ -76,10 +76,10 @@ function ShiftPanel({ s, live, onShow }: { s: Shift; live: boolean; onShow: (id:
       icon={s.key === "morning" ? Sun : Moon}
       subtitle={`${dayLabel(s.day)}, ${clock(s.startsAt)} to ${clock(s.endsAt)}`}
       actions={live && people.length > 0 && <span className="text-xs font-medium text-slate-600">{`${active} of ${people.length} active`}</span>}
-      bodyClassName="p-4"
+      bodyClassName="rounded-b-xl bg-slate-200/50 p-4"
     >
       {people.length ? (
-        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {people.map((p) => (
             <li key={p.id}>
               <Tile p={p} onShow={() => onShow(p.id)} />
@@ -98,15 +98,15 @@ function Tile({ p, onShow }: { p: Row; onShow: () => void }) {
     <button
       type="button"
       onClick={onShow}
-      className="flex h-full w-full flex-col gap-3 rounded-lg border border-slate-900/5 bg-white/70 p-4 text-left transition hover:border-brand-300 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+      className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-slate-300 bg-white text-left shadow-sm transition hover:border-brand-500 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
     >
-      <span className="flex w-full items-center gap-3">
+      <span className={cx("flex w-full items-center gap-3 border-b px-4 py-3", STATUS[p.status].shade)}>
         <Led status={p.status} />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">{p.name}</span>
         {!p.on && <span className="shrink-0 text-xs text-slate-500">Login turned off</span>}
         <span className={cx("shrink-0 text-xs font-medium", STATUS[p.status].text)}>{STATUS[p.status].label}</span>
       </span>
-      <span className="grid w-full grid-cols-3 gap-2 text-xs text-slate-500">
+      <span className="grid w-full grid-cols-3 gap-2 px-4 py-3 text-xs text-slate-500">
         <Small label="In" value={clock(p.checkInAt)} note={p.lateMin > 0 ? `${duration(p.lateMin)} late` : ""} />
         <Small label="Out" value={clock(p.checkOutAt)} />
         <Small label="Hours" value={p.checkInAt ? hours(p) : "—"} />

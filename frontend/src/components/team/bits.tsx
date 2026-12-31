@@ -2,15 +2,15 @@ import { ExternalLink } from "lucide-react";
 import { cx } from "@/components/ui";
 import { clock, dayLabel, RESULT, type AttendanceSummary, type Place, type PlaceError, type ShiftStatus } from "@/lib/team";
 
-export const STATUS: Record<ShiftStatus, { label: string; led: string; text: string }> = {
-  active: { label: "Active", led: "text-emerald-500", text: "text-emerald-700" },
-  out: { label: "Checked out", led: "text-slate-400", text: "text-slate-600" },
-  no_checkout: { label: "Didn't check out", led: "text-amber-500", text: "text-amber-700" },
-  upcoming: { label: "Not started", led: "text-slate-300", text: "text-slate-500" },
-  due: { label: "Expected now", led: "text-sky-500", text: "text-sky-700" },
-  late: { label: "Not checked in", led: "text-rose-500", text: "text-rose-700" },
-  missed: { label: "Didn't come", led: "text-rose-500", text: "text-rose-700" },
-  off: { label: "Day off", led: "text-slate-300", text: "text-slate-500" },
+export const STATUS: Record<ShiftStatus, { label: string; led: string; text: string; /** behind the name on their card */ shade: string }> = {
+  active: { label: "Active", led: "text-emerald-500", text: "text-emerald-700", shade: "bg-emerald-50 border-emerald-200" },
+  out: { label: "Checked out", led: "text-slate-400", text: "text-slate-600", shade: "bg-slate-100 border-slate-200" },
+  no_checkout: { label: "Didn't check out", led: "text-amber-500", text: "text-amber-700", shade: "bg-amber-50 border-amber-200" },
+  upcoming: { label: "Not started", led: "text-slate-300", text: "text-slate-600", shade: "bg-slate-100 border-slate-200" },
+  due: { label: "Expected now", led: "text-sky-500", text: "text-sky-700", shade: "bg-sky-50 border-sky-200" },
+  late: { label: "Not checked in", led: "text-rose-500", text: "text-rose-700", shade: "bg-rose-50 border-rose-200" },
+  missed: { label: "Didn't come", led: "text-rose-500", text: "text-rose-700", shade: "bg-rose-50 border-rose-200" },
+  off: { label: "Day off", led: "text-slate-300", text: "text-slate-600", shade: "bg-slate-100 border-slate-200" },
 };
 /** who needs attention first */
 export const ORDER: ShiftStatus[] = ["late", "missed", "due", "active", "no_checkout", "out", "upcoming", "off"];
