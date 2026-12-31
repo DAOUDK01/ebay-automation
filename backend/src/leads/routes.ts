@@ -134,7 +134,10 @@ export function leadsRouter() {
 
   // ------------------------------------------------------------ settings
   r.get("/settings", async (req, res) => {
-    res.json({ settings: publicSettings(await settingsFor(uid(req))) });
+    const settings = publicSettings(await settingsFor(uid(req)));
+    // the webhook address is a secret: whoever has it can post messages as WATI
+    if (!req.member!.admin) Object.assign(settings, { webhookUrl: "", lastError: "", catchUp: { ...settings.catchUp, error: "" } });
+    res.json({ settings });
   });
 
   r.put("/settings", async (req, res) => {

@@ -92,6 +92,7 @@ test("login limit: expires, clears on success, and caps one email across address
 });
 
 test("eBay callback: someone else's link never connects the account", async () => {
+  await User.create([ALICE, MALLORY].map((id) => ({ _id: id, email: `${id}@x.test`, passwordHash: "-" })));
   const ebay = fakeEbay("alice_parts");
   const r = await realFetch(`${base}/ebay/callback?code=abc&state=${stateOf(MALLORY)}`, { redirect: "manual", headers: { cookie: cookieOf(ALICE) } });
   assert.match(decodeURIComponent(r.headers.get("location")!), /ebayError=.*different user/);

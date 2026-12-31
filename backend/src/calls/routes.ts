@@ -91,7 +91,9 @@ export function callsRouter() {
   /** what this agent's browser needs to connect to the phone system */
   r.get("/line", async (req, res) => {
     const st: any = await PhoneSettings.findOne({ userId: uid(req) }).lean();
-    const line = st?.lines?.find((l: any) => l.agent === String(req.query.agent ?? ""));
+    // a member gets their own line only
+    const agent = req.member!.admin ? String(req.query.agent ?? "") : req.member!.name;
+    const line = st?.lines?.find((l: any) => l.agent === agent);
     res.setHeader("Cache-Control", "no-store");
     if (!st?.server || !st.domain || !line?.passwordEnc) {
       res.json({ line: null });
@@ -144,6 +146,7 @@ export function callsRouter() {
   /** a call starts: who it is, and the number to dial */
   r.post("/", async (req, res) => {
     const b = parseBody(z.object({ number: text(60).min(1), direction: z.enum(["out", "in"]), via: z.enum(["line", "mobile"]).default("line"), agent: text(60).default("") }), req.body);
+    if (!req.member!.admin) b.agent = req.member!.name;
     const userId = uid(req);
     const key = phoneKey(b.number);
     if (b.direction === "out" && (key.length < 3 || key.length > 15 || /[a-z]/i.test(b.number))) throw new HttpError(400, "That isn't a phone number");

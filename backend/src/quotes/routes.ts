@@ -3,7 +3,6 @@ import { Router, type Request } from "express";
 import { Types } from "mongoose";
 import { z } from "zod";
 import { HttpError, parseBody } from "../middleware/error";
-import { User } from "../models/User";
 import { advanceStage, customerFromLead } from "../customers/link";
 import { Customer } from "../customers/models";
 import { Lead } from "../leads/models";
@@ -195,14 +194,13 @@ export function quotesRouter() {
     const userId = uid(req);
     const { leadId, customerId, ...body } = parseBody(quoteBody.extend({ leadId: z.string().optional(), customerId: z.string().optional() }), req.body ?? {});
     const st = await settingsFor(userId);
-    const me = await User.findById(userId).select("email name").lean();
     const draft: Record<string, any> = {
       userId,
       number: await nextNumber(userId, "QT", st.numberCode),
       currency: st.currency,
       vatRate: st.vatRate,
       validityDays: st.validityDays,
-      createdBy: (me as any)?.name || me?.email || "",
+      createdBy: req.member!.name,
       items: [],
     };
     if (leadId) {
@@ -300,6 +298,7 @@ export function quotesRouter() {
     const copy = new Quote({
       ...q,
       _id: undefined,
+      createdBy: req.member!.name,
       number: await nextNumber(uid(req), "QT", st.numberCode),
       invoiceNumber: "",
       status: "draft",

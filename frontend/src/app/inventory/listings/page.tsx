@@ -6,6 +6,7 @@ import { toast } from "@/components/toast";
 import { Alert, Button, Card, Empty, Pagination, Spinner, cx } from "@/components/ui";
 import { api, fetcher, money, timeAgo } from "@/lib/api";
 import { qtyText, type IndexedListing, type MasterSummary } from "@/lib/master";
+import { useMe } from "@/lib/me";
 
 const SHOW = [
   { key: "active", label: "Active" },
@@ -17,6 +18,7 @@ const SHOW = [
 ];
 
 export default function IndexedListingsPage() {
+  const { admin } = useMe();
   const [store, setStore] = useState("");
   const [show, setShow] = useState("active");
   const [q, setQ] = useState("");
@@ -59,9 +61,11 @@ export default function IndexedListingsPage() {
       <Card
         title="Index of our eBay listings"
         actions={
-          <Button size="sm" variant="secondary" loading={busy === "sync"} onClick={syncNow}>
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh now
-          </Button>
+          admin && (
+            <Button size="sm" variant="secondary" loading={busy === "sync"} onClick={syncNow}>
+              <RefreshCw className="h-3.5 w-3.5" /> Refresh now
+            </Button>
+          )
         }
       >
         <p className="mb-4 text-sm text-slate-600">

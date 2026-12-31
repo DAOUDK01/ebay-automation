@@ -4,7 +4,6 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { AVAILABILITY, Lead, LeadMessage, WatiSettings } from "../leads/models";
 import { HttpError, parseBody } from "../middleware/error";
-import { User } from "../models/User";
 import { Quote } from "../quotes/models";
 import { followUps, OPEN, pipeline, stats, WAITING } from "./crm";
 import { DETAILS, PART_CATEGORIES } from "./fill";
@@ -111,10 +110,7 @@ const publicCustomer = (c: any) => ({
   updatedAt: c.updatedAt,
 });
 
-const myName = async (req: Request) => {
-  const me: any = await User.findById(uid(req)).select("email name").lean();
-  return me?.name || me?.email || "";
-};
+const myName = (req: Request) => req.member!.name;
 
 function listFilter(req: Request) {
   const filter: Record<string, any> = { userId: uid(req) };
@@ -299,7 +295,7 @@ export function customersRouter() {
   r.post("/", async (req, res) => {
     const { stage, ...b } = parseBody(body, req.body ?? {});
     if (!b.name && !b.phone && !b.company) throw new HttpError(400, "Enter at least a name, a company or a phone number");
-    const c = new Customer({ ...b, interestBy: b.interest && b.interest !== "warm" ? "hand" : "auto", userId: uid(req), phoneKey: phoneKey(b.phone ?? ""), createdBy: await myName(req) });
+    const c = new Customer({ ...b, interestBy: b.interest && b.interest !== "warm" ? "hand" : "auto", userId: uid(req), phoneKey: phoneKey(b.phone ?? ""), createdBy: myName(req) });
     if (stage) moveStage(c, stage, c.assignee);
     if (stage === "lost") c.lostReason = b.lostReason ?? "";
     await saveUnique(c);
@@ -311,7 +307,7 @@ export function customersRouter() {
     const { leadId } = parseBody(z.object({ leadId: z.string() }), req.body);
     const lead = await Lead.findOne({ _id: oid(leadId, "Lead"), userId: uid(req) }).lean();
     if (!lead) throw new HttpError(404, "Lead not found");
-    const { customer, created } = await customerFromLead(lead, { createdBy: await myName(req) });
+    const { customer, created } = await customerFromLead(lead, { createdBy: myName(req) });
     res.status(created ? 201 : 200).json({ customer: publicCustomer(customer), created });
   });
 
@@ -320,7 +316,7 @@ export function customersRouter() {
     const b = parseBody(z.object({ leadIds: z.array(z.string()).min(1).max(100), assignee: text(60).min(1, "choose an agent") }), req.body);
     const userId = uid(req);
     const leads = await Lead.find({ _id: { $in: b.leadIds.map((x) => oid(x, "Lead")) }, userId });
-    const createdBy = await myName(req);
+    const createdBy = myName(req);
     for (const lead of leads) {
       lead.assignee = b.assignee;
       await lead.save();
@@ -422,8 +418,8 @@ export function customersRouter() {
       set.followUpOn = b.followUpOn;
       set.followUpNote = b.followUpOn ? (b.followUpNote ?? "") : "";
     }
-    // counted for the agent who looks after them unless somebody else is named
-    const by = b.by || c.assignee || (await myName(req));
+    // a member logs their own work; an admin's counts for the agent who looks after them unless somebody else is named
+    const by = req.member!.admin ? b.by || c.assignee || myName(req) : myName(req);
     const entries: object[] = [{ type: b.type, text: b.text, by, at }];
     if (set.stage) entries.push({ type: "stage", from: c.stage, to: set.stage, by, at });
     // $push: two people logging at once both keep their entry

@@ -8,8 +8,9 @@ import useSWR, { mutate } from "swr";
 import { toast } from "@/components/toast";
 import { Button, cx } from "@/components/ui";
 import { api, fetcher } from "@/lib/api";
-import { CALL_STATUS, clock, contactHref, OUTCOMES, type CallRecord } from "@/lib/calls";
+import { CALL_STATUS, clock, OUTCOMES, type CallRecord } from "@/lib/calls";
 import { addDays } from "@/lib/customers";
+import { ContactLink } from "./ContactLink";
 import { Keypad } from "./Keypad";
 import { usePhone, type Live } from "./PhoneProvider";
 
@@ -38,9 +39,9 @@ function Who({ live, children }: { live: Live; children?: ReactNode }) {
   return (
     <div className="min-w-0">
       {c ? (
-        <Link href={contactHref(c.type, c.id)} className="block truncate text-base font-semibold text-slate-900 hover:underline">
+        <ContactLink type={c.type} id={c.id} className="block truncate text-base font-semibold text-slate-900">
           {c.name}
-        </Link>
+        </ContactLink>
       ) : (
         <p className="truncate text-base font-semibold text-slate-900">{live.number}</p>
       )}

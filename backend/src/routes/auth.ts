@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { z } from "zod";
 import { env } from "../config/env";
+import { isAdmin } from "../lib/access";
 import { clearAttempts, registerAttempt } from "../lib/loginLimit";
 import { AUTH_COOKIE, requireAuth, setSessionCookie } from "../middleware/auth";
 import { HttpError, parseBody } from "../middleware/error";
@@ -16,7 +17,7 @@ const registerSchema = z.object({
 });
 const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
 
-const publicUser = (u: any) => ({ id: String(u._id), email: u.email, name: u.name });
+const publicUser = (u: any) => ({ id: String(u._id), email: u.email, name: u.name, role: isAdmin(u) ? "admin" : "wati" });
 
 /** Sign-up is open for the first account only, unless ALLOW_REGISTRATION=true. */
 const registrationOpen = async () => env.allowRegistration || !(await User.exists({}));
@@ -30,7 +31,7 @@ router.post("/register", async (req, res) => {
   const body = parseBody(registerSchema, req.body);
   if (await User.exists({ email: body.email.toLowerCase() })) throw new HttpError(409, "Email already registered");
   const user = await User.create({ email: body.email, name: body.name, passwordHash: await bcrypt.hash(body.password, 12) });
-  setSessionCookie(res, String(user._id));
+  setSessionCookie(res, user);
   res.status(201).json({ user: publicUser(user) });
 });
 
@@ -41,9 +42,12 @@ router.post("/login", async (req, res) => {
   const wait = registerAttempt(email, ip);
   if (wait) throw new HttpError(429, `Too many sign-in attempts - try again in ${Math.ceil(wait / 60_000)} min`);
   const user = await User.findOne({ email });
-  if (!user || !(await bcrypt.compare(body.password, user.passwordHash))) throw new HttpError(401, "Wrong email or password");
+  const hash = user?.ownerId ? user.memberPasswordHash : user?.passwordHash;
+  if (!user || !hash || !(await bcrypt.compare(body.password, hash))) throw new HttpError(401, "Wrong email or password");
+  if (user.active === false) throw new HttpError(403, "This login is turned off. Ask an admin.");
   clearAttempts(email, ip);
-  setSessionCookie(res, String(user._id));
+  await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
+  setSessionCookie(res, user);
   res.json({ user: publicUser(user) });
 });
 
@@ -53,7 +57,7 @@ router.post("/logout", (_req, res) => {
 });
 
 router.get("/me", requireAuth, async (req, res) => {
-  const user = await User.findById(req.userId);
+  const user = await User.findById(req.member!.id);
   if (!user) throw new HttpError(401, "Not signed in");
   res.json({ user: publicUser(user) });
 });

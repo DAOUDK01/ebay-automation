@@ -4,6 +4,8 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { TabLink } from "@/components/ui";
+import { useMe } from "@/lib/me";
+import { memberMayOpen } from "@/lib/nav";
 
 const TABS = [
   { href: "/leads", label: "Inbox" },
@@ -12,6 +14,7 @@ const TABS = [
 
 export default function LeadsLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const { admin } = useMe();
   const active = (href: string) => (href === "/leads" ? pathname === href : pathname.startsWith(href));
   return (
     <AppShell header={<span className="text-sm font-medium text-slate-900">Leads</span>}>
@@ -28,7 +31,7 @@ export default function LeadsLayout({ children }: { children: ReactNode }) {
         </div>
       </div>
       <div className="mb-6 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200 pb-px">
-        {TABS.map((t) => (
+        {TABS.filter((t) => admin || memberMayOpen(t.href)).map((t) => (
           <TabLink key={t.href} href={t.href} active={active(t.href)}>
             {t.label}
           </TabLink>

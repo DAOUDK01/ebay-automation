@@ -28,6 +28,7 @@ import { toast } from "@/components/toast";
 import { Badge, Button, Card, Loading, Spinner } from "@/components/ui";
 import { api, fetcher } from "@/lib/api";
 import type { SearchResult } from "@/lib/master";
+import { useMe } from "@/lib/me";
 import {
   CONDITION_TYPES,
   CONDITIONS,
@@ -168,6 +169,7 @@ export default function QuoteBuilderPage() {
     setSaveState("dirty");
   };
 
+  const { admin } = useMe();
   if (error) return <div className="text-sm text-rose-600">{error.status === 404 ? "This quotation doesn't exist (or was deleted)." : error.message}</div>;
   if (!q || !data) return <Loading />;
   const s = data.settings;
@@ -303,7 +305,7 @@ export default function QuoteBuilderPage() {
           <Button variant="ghost" size="sm" onClick={duplicate} loading={busy === "dup"} title="Same customer and parts, new number">
             <CopyPlus className="h-4 w-4" /> Duplicate
           </Button>
-          {!q.invoiceNumber && (
+          {admin && !q.invoiceNumber && (
             <Button variant="ghost" size="sm" onClick={remove} title="Delete">
               <Trash2 className="h-4 w-4" />
             </Button>
@@ -560,7 +562,7 @@ export default function QuoteBuilderPage() {
               ) : (
                 <p className="text-sm text-slate-500">
                   Pickup from: <span className="whitespace-pre-line text-slate-700">{s.address}</span>
-                  {!s.mapLink && (
+                  {admin && !s.mapLink && (
                     <>
                       {" "}
                       · <Link className="text-brand-600 hover:underline" href="/quotes/settings">add a map link</Link>
@@ -587,7 +589,7 @@ export default function QuoteBuilderPage() {
                 )}
                 {q.payment.method === "transfer" && !(s.bank.iban || s.bank.accountNumber) && (
                   <p className="pb-2 text-sm text-amber-700">
-                    No bank details yet: <Link className="underline" href="/quotes/settings">add them in Company details</Link>.
+                    No bank details yet: {admin ? <Link className="underline" href="/quotes/settings">add them in Company details</Link> : "ask an admin to add them"}.
                   </p>
                 )}
               </div>

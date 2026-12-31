@@ -11,6 +11,7 @@ import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { encrypt } from "../src/lib/crypto";
 import { AUTH_COOKIE, requireAuth, signSession } from "../src/middleware/auth";
+import { User } from "../src/models/User";
 import { errorHandler } from "../src/middleware/error";
 import { Listing } from "../src/models/Listing";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../src/models/Store";
@@ -141,6 +142,7 @@ test("API: tabs + search, bulk revise, relist and end", async () => {
   app.use(errorHandler);
   const server = app.listen(0);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/stores/${store._id}/inventory`;
+  await User.create({ _id: userId, email: `${userId}@x.test`, passwordHash: "-" });
   const headers = { cookie: `${AUTH_COOKIE}=${signSession(String(userId))}`, "Content-Type": "application/json" };
   const get = async (p: string) => (await fetch(base + p, { headers })).json();
   const post = (p: string, body: unknown) => fetch(base + p, { method: "POST", headers, body: JSON.stringify(body) });

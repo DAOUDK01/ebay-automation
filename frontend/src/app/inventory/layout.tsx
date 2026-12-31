@@ -4,6 +4,8 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader, TabLink, Tabs } from "@/components/ui";
+import { useMe } from "@/lib/me";
+import { memberMayOpen } from "@/lib/nav";
 
 const TABS = [
   { href: "/inventory", label: "Search parts" },
@@ -16,6 +18,7 @@ const TABS = [
 
 export default function MasterInventoryLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const { admin } = useMe();
   const active = (href: string) => (href === "/inventory" ? pathname === href : pathname.startsWith(href));
   return (
     <AppShell header={<span className="text-sm font-medium text-slate-900">Master Inventory</span>}>
@@ -26,7 +29,7 @@ export default function MasterInventoryLayout({ children }: { children: ReactNod
         className="mb-4"
       />
       <Tabs className="mb-6">
-        {TABS.map((t) => (
+        {TABS.filter((t) => admin || memberMayOpen(t.href)).map((t) => (
           <TabLink key={t.href} href={t.href} active={active(t.href)}>
             {t.label}
           </TabLink>

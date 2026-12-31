@@ -16,6 +16,7 @@ import {
   type Activity, type Customer, type CustomerPage, type LogType,
 } from "@/lib/customers";
 import { AVAIL, LEAD_STATUSES } from "@/lib/leads";
+import { useMe } from "@/lib/me";
 import { docDate, fmt, statusOf } from "@/lib/quotes";
 
 const linkButton = "inline-flex min-h-9 items-center gap-2 rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-slate-50";
@@ -27,6 +28,7 @@ export default function CustomerDetailPage() {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState("");
   const [losing, setLosing] = useState(false);
+  const { admin } = useMe();
 
   const back = (
     <Link href="/customers/all" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
@@ -152,9 +154,11 @@ export default function CustomerDetailPage() {
           >
             <FileText className="h-4 w-4" /> Make quotation
           </Button>
-          <Button variant="ghost" aria-label="Delete customer" disabled={!!busy} onClick={remove}>
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          {admin && (
+            <Button variant="ghost" aria-label="Delete customer" disabled={!!busy} onClick={remove}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
 
@@ -322,6 +326,7 @@ function Assign({ value, disabled, onChange }: { value: string; disabled: boolea
 /** Write down a call, message, visit or note, and when to get back to them. */
 function LogCard({ c, today, onSaved }: { c: Customer; today: string; onSaved: (c: Customer) => void }) {
   const team = useTeam();
+  const { admin } = useMe();
   const [type, setType] = useState<LogType>("call");
   const [text, setText] = useState("");
   const [by, setBy] = useState("");
@@ -389,7 +394,7 @@ function LogCard({ c, today, onSaved }: { c: Customer; today: string; onSaved: (
               <input className="input" maxLength={300} placeholder="e.g. send the price" value={nextNote} onChange={(e) => setNextNote(e.target.value)} />
             </label>
           )}
-          {team.length > 0 && (
+          {admin && team.length > 0 && (
             <label className="block">
               <span className="label">Who</span>
               <select className="input w-auto" value={by} onChange={(e) => setBy(e.target.value)}>
@@ -416,7 +421,7 @@ function LogCard({ c, today, onSaved }: { c: Customer; today: string; onSaved: (
                 </div>
                 {a.text && <p className="mt-0.5 whitespace-pre-wrap break-words text-slate-800">{a.text}</p>}
               </div>
-              {a.type !== "stage" && (
+              {admin && a.type !== "stage" && (
                 <Button size="sm" variant="ghost" aria-label="Delete log entry" onClick={() => remove(a)}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>

@@ -11,6 +11,7 @@ import { batchesRouter, proposalsRouter } from "./routes/batches";
 import ebayRoutes from "./routes/ebay";
 import listingRoutes from "./routes/listings";
 import storeRoutes from "./routes/stores";
+import userRoutes from "./routes/users";
 import { mountModules } from "./modules";
 import { masterRouter } from "./master/routes";
 import { leadsRouter, watiWebhookRouter } from "./leads/routes";
@@ -39,6 +40,7 @@ export function createApp() {
   });
 
   app.use("/api/auth", authRoutes);
+  app.use("/api/users", requireAuth, userRoutes); // logins of the team (admins only)
   app.use("/api/ebay", ebayRoutes);
   app.use("/api/stores/:storeId/listings", requireAuth, listingRoutes);
   app.use("/api/stores/:storeId/batches", requireAuth, batchesRouter);

@@ -11,6 +11,7 @@ import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, Empty, Pagination, Spinner, cx } from "@/components/ui";
 import { api, dateTime, fetcher, money, timeAgo } from "@/lib/api";
 import { AVAIL, LEAD_STATUSES, type Availability, type Lead, type LeadMessage, type LeadSettings, type Match } from "@/lib/leads";
+import { useMe } from "@/lib/me";
 
 interface ListResponse {
   leads: Lead[];
@@ -35,6 +36,7 @@ function Leads() {
   const router = useRouter();
   const params = useSearchParams();
   const selected = params.get("id") ?? "";
+  const { admin } = useMe();
   const [status, setStatus] = useState("open");
   const [availability, setAvailability] = useState("");
   const [assignee, setAssignee] = useState("");
@@ -51,12 +53,12 @@ function Leads() {
 
   return (
     <div className="space-y-4">
-      {st && !st.settings.lastWebhookAt && (
+      {admin && st && !st.settings.lastWebhookAt && (
         <Alert kind="info">
           No WhatsApp message has arrived yet. Add the webhook address from <Link href="/leads/settings" className="font-medium underline">WATI &amp; team</Link> in WATI.
         </Alert>
       )}
-      {st && <DeliveryWarning s={st.settings} link />}
+      {st && <DeliveryWarning s={st.settings} link={admin} />}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         {tiles.map((t) => (
           <button
@@ -217,6 +219,7 @@ function AddLead({ onAdded, onCancel }: { onAdded: (l: Lead) => void; onCancel: 
 function LeadDetail({ id, team, onChanged, onClose }: { id: string; team: string[]; onChanged: () => void; onClose: () => void }) {
   const router = useRouter();
   const { data, error, mutate } = useSWR<{ lead: Lead; messages: LeadMessage[] }>(`/leads/${id}`, fetcher, { refreshInterval: 15_000 });
+  const { admin } = useMe();
   const [edit, setEdit] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -345,9 +348,11 @@ function LeadDetail({ id, team, onChanged, onClose }: { id: string; team: string
           >
             <UserPlus className="h-4 w-4" /> Save customer
           </Button>
-          <Button size="sm" variant="ghost" onClick={remove} aria-label="Delete lead">
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          {admin && (
+            <Button size="sm" variant="ghost" onClick={remove} aria-label="Delete lead">
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close">
             <X className="h-4 w-4" />
           </Button>

@@ -3,16 +3,19 @@ import { Delete, Phone } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
+import { ContactLink } from "@/components/phone/ContactLink";
 import { Keypad } from "@/components/phone/Keypad";
 import { CallButton } from "@/components/phone/CallButton";
 import { usePhone } from "@/components/phone/PhoneProvider";
 import { Alert, Badge, Button, Card, cx } from "@/components/ui";
 import { fetcher, timeAgo } from "@/lib/api";
-import { clock, contactHref, uaeHour, uaeTime, type Contact } from "@/lib/calls";
+import { clock, uaeHour, uaeTime, type Contact } from "@/lib/calls";
 import { dayText, type CrmCard, type FollowUps } from "@/lib/customers";
+import { useMe } from "@/lib/me";
 
 export default function CallsPage() {
   const { agent, conn, error } = usePhone();
+  const { admin } = useMe();
   const hour = uaeHour();
   return (
     <div className="space-y-5">
@@ -25,7 +28,7 @@ export default function CallsPage() {
         <Dialer />
         <div className="space-y-6">
           <ToCall />
-          <Today />
+          {admin && <Today />}
         </div>
       </div>
     </div>
@@ -78,9 +81,9 @@ function Dialer() {
             {data.contacts.map((c) => (
               <li key={`${c.id}${c.phoneKey}`} className="flex items-center justify-between gap-2 py-2 text-sm">
                 <div className="min-w-0">
-                  <Link href={contactHref(c.type, c.id)} className="block truncate font-medium text-slate-900 hover:underline">
+                  <ContactLink type={c.type} id={c.id} className="block truncate font-medium text-slate-900">
                     {c.name}
-                  </Link>
+                  </ContactLink>
                   <p className="truncate text-xs text-slate-500">{[c.phone, c.detail].filter(Boolean).join(" · ")}</p>
                 </div>
                 {c.doNotCall ? <Badge color="red">Do not call</Badge> : <CallButton number={c.phone} name={c.name} />}

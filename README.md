@@ -66,7 +66,7 @@ On localhost, eBay redirects to a URL that won't load. In that case, copy the ad
 npm run dev        # starts the API (:4100), the worker and the web app (:3100)
 ```
 
-**Sign-up closes after the first account**, because every account uses your Claude key. To add someone, set `ALLOW_REGISTRATION=true` in `backend/.env`, restart the API, let them register, then turn it off again. Create your own account as soon as the site is online.
+**Sign-up closes after the first account**, because every account uses your Claude key. That first account is the main admin. Add everybody else under **Users** in the app: an *Admin* can do everything, a *WATI member* gets Master Inventory, Leads, the CRM without its reports, Calls and Quotations. What members may use is listed in `backend/src/lib/access.ts`; anything not listed there is refused. Leave `ALLOW_REGISTRATION` off: accounts that sign up by themselves get a separate, empty workspace. Create your own account as soon as the site is online.
 
 Open http://localhost:3100, create an account, and click **Connect eBay account**. Then on the store's Overview tab:
 

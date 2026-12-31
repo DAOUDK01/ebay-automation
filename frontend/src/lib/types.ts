@@ -2,6 +2,16 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  role: "admin" | "wati";
+}
+
+/** a login, as admins see it on the Users page */
+export interface TeamUser extends User {
+  /** the first account: always an admin */
+  main: boolean;
+  active: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
 }
 
 export interface StoreSettings {

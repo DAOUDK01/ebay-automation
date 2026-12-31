@@ -1,9 +1,10 @@
 "use client";
 import { Menu, Search } from "lucide-react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import useSWR from "swr";
 import { ApiError, fetcher } from "@/lib/api";
+import { GLOBAL_NAV, MEMBER_HOME, memberMayOpen } from "@/lib/nav";
 import type { User } from "@/lib/types";
 import { Sidebar } from "./Sidebar";
 import { Kbd, Spinner, cx } from "./ui";
@@ -16,9 +17,13 @@ const COLLAPSE_KEY = "lo.sidebarCollapsed";
  */
 export function AppShell({ children, header, actions }: { children: ReactNode; header?: ReactNode; actions?: ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const params = useParams<{ id?: string }>();
   const storeId = typeof params?.id === "string" ? params.id : undefined;
-  const { data, error, isLoading } = useSWR<{ user: User }>("/auth/me", fetcher, { shouldRetryOnError: false });
+  const { data, error, isLoading } = useSWR<{ user: User }>("/auth/me", fetcher, {
+    shouldRetryOnError: false,
+    refreshInterval: 60_000, // a login that was turned off leaves open pages too
+  });
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -46,7 +51,13 @@ export function AppShell({ children, header, actions }: { children: ReactNode; h
     if (error instanceof ApiError && error.status === 401) router.replace("/login");
   }, [error, router]);
 
-  if (isLoading || !data) {
+  // a member on a page that isn't for them (also "/", the start page of admins): to the nearest one that is
+  const notHere = data?.user.role === "wati" && !memberMayOpen(pathname);
+  useEffect(() => {
+    if (notHere) router.replace(GLOBAL_NAV.find((i) => i.path === pathname)?.memberPath ?? MEMBER_HOME);
+  }, [notHere, pathname, router]);
+
+  if (isLoading || !data || notHere) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 text-slate-400">
         {error && !(error instanceof ApiError && error.status === 401) ? (

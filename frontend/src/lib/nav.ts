@@ -21,6 +21,7 @@ import {
   Store,
   Truck,
   Undo2,
+  UserCog,
   Users,
   Wallet,
   Warehouse,
@@ -41,6 +42,8 @@ export interface NavItem {
   /** Counts field shown as a badge, e.g. "awaitingShipment" */
   badge?: keyof Counts;
   description?: string;
+  /** where a team member starts, when they may not open `path` itself */
+  memberPath?: string;
 }
 
 export interface NavSection {
@@ -96,10 +99,26 @@ export const GLOBAL_NAV: NavItem[] = [
   { label: "All stores", icon: Store, path: "/stores" },
   { label: "Master Inventory", icon: Warehouse, path: "/inventory", description: "Stock and fitment across all accounts and vendors" },
   { label: "Leads", icon: Inbox, path: "/leads", description: "WhatsApp part requests, read by AI and checked against our stock" },
-  { label: "CRM", icon: Users, path: "/customers", description: "Every lead and customer: team progress, pipeline, follow-ups and reports" },
+  { label: "CRM", icon: Users, path: "/customers", memberPath: "/customers/pipeline", description: "Every lead and customer: team progress, pipeline, follow-ups and reports" },
   { label: "Calls", icon: Phone, path: "/calls", description: "Call customers and vendors, and see every call the team made" },
   { label: "Quotations", icon: FileText, path: "/quotes", description: "Quotations and tax invoices for customers" },
+  { label: "Users", icon: UserCog, path: "/users", description: "Who can sign in, and what they can open" },
 ];
+
+/** The pages a WATI member can open. The server has its own list (backend lib/access.ts) and refuses the rest anyway. */
+const MEMBER_PAGES = [
+  /^\/inventory(\/(vehicle|bulk|listings))?$/,
+  /^\/leads$/,
+  /^\/customers\/(pipeline|followups|all|[0-9a-f]{24})$/,
+  /^\/calls(\/history)?$/,
+  /^\/quotes(\/[0-9a-f]{24})?$/,
+];
+export const MEMBER_HOME = "/leads";
+export const memberMayOpen = (path: string) => MEMBER_PAGES.some((p) => p.test(path));
+
+/** the menu of a person, with the address each item opens */
+export const globalNav = (admin: boolean) =>
+  GLOBAL_NAV.map((item) => ({ item, href: admin ? item.path : (item.memberPath ?? item.path) })).filter((x) => admin || memberMayOpen(x.href));
 
 export const storeHref = (storeId: string, path: string) => `/stores/${storeId}${path ? `/${path}` : ""}`;
 

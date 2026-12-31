@@ -4,6 +4,8 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { TabLink } from "@/components/ui";
+import { useMe } from "@/lib/me";
+import { memberMayOpen } from "@/lib/nav";
 
 const TABS = [
   { href: "/quotes", label: "Quotations" },
@@ -12,6 +14,7 @@ const TABS = [
 
 export default function QuotesLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const { admin } = useMe();
   const builder = pathname !== "/quotes" && pathname !== "/quotes/settings";
   return (
     <AppShell header={<span className="text-sm font-medium text-slate-900">Quotations</span>}>
@@ -29,7 +32,7 @@ export default function QuotesLayout({ children }: { children: ReactNode }) {
             </div>
           </div>
           <div className="mb-6 flex gap-1 overflow-x-auto border-b border-slate-200">
-            {TABS.map((t) => (
+            {TABS.filter((t) => admin || memberMayOpen(t.href)).map((t) => (
               <TabLink key={t.href} href={t.href} active={pathname === t.href}>
                 {t.label}
               </TabLink>

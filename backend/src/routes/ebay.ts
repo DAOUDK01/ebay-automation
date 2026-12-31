@@ -8,7 +8,8 @@ import { consentUrl, exchangeCode, seedUserToken, USER_SCOPES } from "../lib/eba
 import { TradingClient } from "../lib/ebay/trading";
 import { logger } from "../lib/logger";
 import { SellClient } from "../lib/ebay/sell";
-import { requireAuth, sessionUserId } from "../middleware/auth";
+import { businessOf, isAdmin } from "../lib/access";
+import { requireAuth, sessionUser } from "../middleware/auth";
 import { HttpError, parseBody } from "../middleware/error";
 import { DEFAULT_SETTINGS, Store, type StoreDocument } from "../models/Store";
 import { logDropped, makeTrigger, MessageNotify, parseNotification, subscribe, verifyNotification } from "../modules/messages/notifications";
@@ -160,13 +161,13 @@ router.get("/callback", async (req, res) => {
   if (!code) return fail("eBay did not return an authorization code (consent declined?)");
   const uid = stateUser(state);
   if (!uid) return fail(LINK_EXPIRED);
-  const signedIn = sessionUserId(req);
+  const signedIn = await sessionUser(req);
   if (!signedIn) {
     // eBay may send the browser straight to the API's own address, where the website's cookie isn't sent:
     // the website finishes through /exchange, which checks who is signed in
     return res.redirect(`${env.frontendUrl}/stores?${new URLSearchParams({ ebayCode: code, ebayState: state })}`);
   }
-  if (signedIn !== uid) return fail(OTHER_USER);
+  if (businessOf(signedIn) !== uid || !isAdmin(signedIn)) return fail(OTHER_USER);
   try {
     const store = await connectStore(uid, code);
     res.redirect(`${env.frontendUrl}/stores/${store._id}?connected=1`);

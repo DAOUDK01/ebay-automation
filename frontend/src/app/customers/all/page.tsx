@@ -13,6 +13,7 @@ import { Alert, Badge, Button, Card, cx, Empty, Pagination, SkeletonTable, Table
 import { api, fetcher, timeAgo } from "@/lib/api";
 import { AVAIL } from "@/lib/leads";
 import { carText, dayText, DETAILS, emptyCustomer, INTERESTS, labelOf, nameOf, PART_CATEGORIES, SOURCES, stageOf, STAGES, TYPES, type Customer, type CustomerList } from "@/lib/customers";
+import { useMe } from "@/lib/me";
 
 const NO_FILTERS = { stage: "", type: "", source: "", interest: "", assignee: "", due: "", waiting: "", missing: "", partCategory: "", availability: "" };
 
@@ -26,6 +27,7 @@ export default function AllCustomersPage() {
 
 function AllCustomers() {
   const router = useRouter();
+  const { admin } = useMe();
   // "?assignee=Ali&stage=closing" from the team's progress
   const search = useSearchParams();
   const [q, setQ] = useState("");
@@ -71,7 +73,7 @@ function AllCustomers() {
   return (
     <>
       <div className="mb-4 flex flex-wrap justify-end gap-2">
-            {!!data?.total && (
+            {admin && !!data?.total && (
               <a
                 href={`/api/customers/export.csv?${params}`}
                 download
@@ -80,9 +82,11 @@ function AllCustomers() {
                 <Download className="h-4 w-4" /> Export
               </a>
             )}
-            <Button variant="secondary" onClick={() => setImporting(true)} disabled={importing}>
-              <Upload className="h-4 w-4" /> Import from Zoho
-            </Button>
+            {admin && (
+              <Button variant="secondary" onClick={() => setImporting(true)} disabled={importing}>
+                <Upload className="h-4 w-4" /> Import from Zoho
+              </Button>
+            )}
             <Button onClick={() => setAdding(true)} disabled={adding}>
               <Plus className="h-4 w-4" /> Add customer
             </Button>
@@ -169,31 +173,35 @@ function AllCustomers() {
               ) : undefined
             }
           >
-            {filtered ? "Try another search or filter." : "Add one here, or import your leads from Zoho. New WhatsApp leads join by themselves."}
+            {filtered ? "Try another search or filter." : `Add one here${admin ? ", or import your leads from Zoho" : ""}. New WhatsApp leads join by themselves.`}
           </Empty>
         ) : (
           <>
-            <AssignBar
-              team={team}
-              ids={picked}
-              total={data.total}
-              filters={String(params)}
-              onDone={() => {
-                setPicked([]);
-                mutate();
-              }}
-            />
+            {admin && (
+              <AssignBar
+                team={team}
+                ids={picked}
+                total={data.total}
+                filters={String(params)}
+                onDone={() => {
+                  setPicked([]);
+                  mutate();
+                }}
+              />
+            )}
             <Table bare>
               <thead>
                 <tr>
-                  <th className="table-th w-8">
-                    <input
-                      type="checkbox"
-                      aria-label="Select this page"
-                      checked={data.customers.every((c) => picked.includes(c.id))}
-                      onChange={(e) => setPicked(e.target.checked ? data.customers.map((c) => c.id) : [])}
-                    />
-                  </th>
+                  {admin && (
+                    <th className="table-th w-8">
+                      <input
+                        type="checkbox"
+                        aria-label="Select this page"
+                        checked={data.customers.every((c) => picked.includes(c.id))}
+                        onChange={(e) => setPicked(e.target.checked ? data.customers.map((c) => c.id) : [])}
+                      />
+                    </th>
+                  )}
                   <th className="table-th">Customer</th>
                   <th className="table-th">Looking for</th>
                   <th className="table-th">Stage</th>
@@ -204,9 +212,11 @@ function AllCustomers() {
               <tbody>
                 {data.customers.map((c) => (
                   <tr key={c.id} className="cursor-pointer" onClick={() => router.push(`/customers/${c.id}`)}>
-                    <td className="table-td" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" aria-label={`Select ${nameOf(c)}`} checked={picked.includes(c.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))} />
-                    </td>
+                    {admin && (
+                      <td className="table-td" onClick={(e) => e.stopPropagation()}>
+                        <input type="checkbox" aria-label={`Select ${nameOf(c)}`} checked={picked.includes(c.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))} />
+                      </td>
+                    )}
                     <td className="table-td">
                       <Link href={`/customers/${c.id}`} className="font-medium text-slate-900 hover:underline" onClick={(e) => e.stopPropagation()}>
                         {nameOf(c)}

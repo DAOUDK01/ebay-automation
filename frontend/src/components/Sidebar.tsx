@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { api, fetcher } from "@/lib/api";
-import { GLOBAL_NAV, STORE_NAV, isActive, storeHref, type NavItem } from "@/lib/nav";
+import { globalNav, MEMBER_HOME, STORE_NAV, isActive, storeHref, type NavItem } from "@/lib/nav";
 import type { Counts, ModuleInfo, Store, User } from "@/lib/types";
 import { cx } from "./ui";
 
@@ -20,8 +20,10 @@ interface SidebarProps {
 
 export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpen, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
+  const admin = user.role === "admin";
+  const nav = globalNav(admin);
   // which account modules are built (backend src/modules) and the badge numbers for this store
-  const { data: mods } = useSWR<{ modules: ModuleInfo[] }>("/modules", fetcher, { revalidateOnFocus: false });
+  const { data: mods } = useSWR<{ modules: ModuleInfo[] }>(admin ? "/modules" : null, fetcher, { revalidateOnFocus: false });
   const { data: cnt } = useSWR<{ counts: Counts }>(storeId ? `/stores/${storeId}/counts` : null, fetcher, { refreshInterval: 60_000 });
   const ready = new Set((mods?.modules ?? []).filter((m) => m.ready).map((m) => m.key));
   const resolve = (item: NavItem): { item: NavItem; badge?: number } => {
@@ -42,7 +44,7 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
       <div className="flex h-full flex-col bg-slate-900 text-slate-300">
         {/* brand */}
         <div className={cx("flex h-14 shrink-0 items-center gap-2 border-b border-white/10", mini ? "justify-center px-2" : "px-4")}>
-          <Link href="/stores" className="flex min-w-0 items-center gap-2">
+          <Link href={admin ? "/stores" : MEMBER_HOME} className="flex min-w-0 items-center gap-2">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 text-xs font-bold text-white shadow-sm ring-1 ring-inset ring-white/10">
               PB
             </span>
@@ -62,17 +64,19 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
         </div>
 
         {/* store switcher */}
-        <div className={cx("shrink-0 border-b border-white/10", mini ? "p-2" : "p-3")}>
-          <StoreSwitcher storeId={storeId} mini={mini} />
-        </div>
+        {admin && (
+          <div className={cx("shrink-0 border-b border-white/10", mini ? "p-2" : "p-3")}>
+            <StoreSwitcher storeId={storeId} mini={mini} />
+          </div>
+        )}
 
         {/* nav */}
         <nav className="flex-1 overflow-y-auto overflow-x-hidden py-4 [scrollbar-color:rgba(255,255,255,0.15)_transparent] [scrollbar-width:thin]">
           {storeId && (
             <ul className="mb-5 space-y-0.5 px-3">
-              {GLOBAL_NAV.filter((i) => i.path !== "/stores").map((item) => (
+              {nav.filter((n) => n.item.path !== "/stores").map(({ item, href }) => (
                 <li key={item.label}>
-                  <NavLink item={item} href={item.path} active={pathname.startsWith(item.path)} mini={mini} />
+                  <NavLink item={item} href={href} active={pathname.startsWith(item.path)} mini={mini} />
                 </li>
               ))}
             </ul>
@@ -98,9 +102,9 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
             ))
           ) : (
             <ul className="space-y-0.5 px-3">
-              {GLOBAL_NAV.map((item) => (
+              {nav.map(({ item, href }) => (
                 <li key={item.label}>
-                  <NavLink item={item} href={item.path} active={pathname === item.path || pathname.startsWith(`${item.path}/`)} mini={mini} />
+                  <NavLink item={item} href={href} active={pathname === item.path || pathname.startsWith(`${item.path}/`)} mini={mini} />
                 </li>
               ))}
             </ul>

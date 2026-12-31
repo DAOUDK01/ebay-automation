@@ -11,6 +11,7 @@ import useSWR, { mutate } from "swr";
 import { toast } from "@/components/toast";
 import { api, fetcher } from "@/lib/api";
 import type { CallRecord, CallStatus, Contact, PhoneSettings } from "@/lib/calls";
+import type { User } from "@/lib/types";
 import { PhoneDock } from "./PhoneDock";
 import { startTone } from "./tones";
 
@@ -114,9 +115,11 @@ interface Current {
 export function PhoneProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const outside = PUBLIC.test(pathname);
-  const { data: me } = useSWR<{ user: { id: string } }>(outside ? null : "/auth/me", fetcher, { shouldRetryOnError: false });
+  const { data: me } = useSWR<{ user: User }>(outside ? null : "/auth/me", fetcher, { shouldRetryOnError: false });
   const { data: st } = useSWR<{ settings: PhoneSettings }>(me ? "/calls/settings" : null, fetcher);
-  const [agent, setAgentState] = useState("");
+  const [chosen, setAgentState] = useState("");
+  // a member calls under their own name; an admin chooses
+  const agent = me?.user.role === "wati" ? me.user.name : chosen;
   const [conn, setConn] = useState<Conn>("off");
   const [error, setError] = useState("");
   const [live, setLiveState] = useState<Live | null>(null);

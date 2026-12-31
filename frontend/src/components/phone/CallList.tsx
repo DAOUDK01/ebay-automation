@@ -1,11 +1,11 @@
 "use client";
 import { PhoneIncoming, PhoneOutgoing } from "lucide-react";
-import Link from "next/link";
 import { Badge } from "@/components/ui";
 import { dateTime } from "@/lib/api";
-import { CALL_STATUS, clock, contactHref, OUTCOMES, type CallRecord } from "@/lib/calls";
+import { CALL_STATUS, clock, OUTCOMES, type CallRecord } from "@/lib/calls";
 import { labelOf } from "@/lib/customers";
 import { CallButton } from "./CallButton";
+import { ContactLink } from "./ContactLink";
 
 export function CallList({ calls }: { calls: CallRecord[] }) {
   return (
@@ -18,13 +18,9 @@ export function CallList({ calls }: { calls: CallRecord[] }) {
             <Icon aria-label={c.direction === "in" ? "They called" : "We called"} className="h-4 w-4 shrink-0 text-slate-400" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                {c.contactId ? (
-                  <Link href={contactHref(c.contactType, c.contactId)} className="font-medium text-slate-900 hover:underline">
-                    {name}
-                  </Link>
-                ) : (
-                  <span className="font-medium text-slate-900">{name}</span>
-                )}
+                <ContactLink type={c.contactType} id={c.contactId} className="font-medium text-slate-900">
+                  {name}
+                </ContactLink>
                 <Badge color={CALL_STATUS[c.status].color}>{CALL_STATUS[c.status].label}</Badge>
                 {c.seconds > 0 && <span className="text-xs tabular-nums text-slate-500">{clock(c.seconds)}</span>}
               </div>
