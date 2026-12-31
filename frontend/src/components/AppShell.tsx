@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { ApiError, fetcher } from "@/lib/api";
 import { GLOBAL_NAV, MEMBER_HOME, memberMayOpen } from "@/lib/nav";
 import type { User } from "@/lib/types";
+import { ShiftClock, ShiftReminder } from "./ShiftClock";
 import { Sidebar } from "./Sidebar";
 import { Kbd, Spinner, cx } from "./ui";
 
@@ -99,9 +100,13 @@ export function AppShell({ children, header, actions }: { children: ReactNode; h
           </button>
           <div className="min-w-0 flex-1">{header}</div>
           <QuickLookup />
+          <ShiftClock user={data.user} />
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </header>
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          <ShiftReminder />
+          {children}
+        </main>
       </div>
     </div>
   );

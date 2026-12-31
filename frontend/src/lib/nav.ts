@@ -21,6 +21,7 @@ import {
   Store,
   Truck,
   Undo2,
+  UserCheck,
   UserCog,
   Users,
   Wallet,
@@ -102,6 +103,7 @@ export const GLOBAL_NAV: NavItem[] = [
   { label: "CRM", icon: Users, path: "/customers", memberPath: "/customers/pipeline", description: "Every lead and customer: team progress, pipeline, follow-ups and reports" },
   { label: "Calls", icon: Phone, path: "/calls", description: "Call customers and vendors, and see every call the team made" },
   { label: "Quotations", icon: FileText, path: "/quotes", description: "Quotations and tax invoices for customers" },
+  { label: "Team", icon: UserCheck, path: "/team", description: "Shifts, and who is checked in" },
   { label: "Users", icon: UserCog, path: "/users", description: "Who can sign in, and what they can open" },
 ];
 

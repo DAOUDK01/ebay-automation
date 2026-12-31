@@ -20,6 +20,10 @@ export const businessOf = (u: Person) => String(u.ownerId || u._id);
 // ":id" is a database id and nothing else ("/customers/export.csv" is not a customer), ":item" an eBay item number
 const WATI = `
 GET   /auth/me
+GET   /team/me
+POST  /team/me/check-in
+POST  /team/me/check-out
+POST  /team/me/seen
 GET   /master/summary
 GET   /master/search
 GET   /master/listings

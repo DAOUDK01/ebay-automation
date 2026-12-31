@@ -15,6 +15,13 @@ const userSchema = new Schema(
     /** raised to end every session of this person */
     sessionVersion: { type: Number, default: 0 },
     lastLoginAt: { type: Date, default: null },
+    /** when the login was last turned back on */
+    onSince: { type: Date, default: null },
+    /** "morning" or "evening" (team/shifts.ts), and since when */
+    shift: { type: String, default: null },
+    shiftSince: { type: Date, default: null },
+    /** earlier times in a shift: who should have come on a past day */
+    shiftHistory: { type: [new Schema({ shift: String, from: Date, to: Date }, { _id: false })], default: undefined },
   },
   { timestamps: true },
 );

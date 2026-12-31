@@ -27,7 +27,7 @@ const publicPerson = (u: any) => ({
   createdAt: u.createdAt,
 });
 
-const everyone = (businessId: string) => User.find({ $or: [{ _id: businessId }, { ownerId: businessId }] }).sort({ createdAt: 1 });
+export const everyone = (businessId: string) => User.find({ $or: [{ _id: businessId }, { ownerId: businessId }] }).sort({ createdAt: 1 });
 
 /** Calls, quotations and the team's report go by name: two people can't share one. */
 async function nameFree(businessId: string, wanted: string, except?: string) {
@@ -46,7 +46,7 @@ async function teamNames(businessId: string): Promise<string[]> {
 /** "sara" is the team's "Sara": lines and reports compare names letter by letter */
 const asTeamWrites = async (businessId: string, typed: string) => (await teamNames(businessId)).find((n) => n.toLowerCase() === typed.toLowerCase()) ?? typed;
 
-async function personOf(businessId: string, id: unknown) {
+export async function personOf(businessId: string, id: unknown) {
   const s = String(id ?? "");
   const u = /^[0-9a-f]{24}$/i.test(s) ? await User.findOne({ _id: s, $or: [{ _id: businessId }, { ownerId: businessId }] }) : null;
   if (!u) throw new HttpError(404, "User not found");
@@ -87,6 +87,14 @@ router.patch("/:id", async (req, res) => {
   if (b.role !== undefined && u.ownerId) u.role = b.role;
   if (b.active !== undefined) {
     if (!b.active) u.sessionVersion += 1; // turned on again, they sign in again
+    if (b.active !== (u.active !== false)) {
+      // nobody misses a shift while their login is off
+      if (b.active) {
+        u.onSince = new Date();
+        u.shiftSince = u.shift ? u.onSince : null;
+      }
+      else if (u.shift && u.shiftSince) u.shiftHistory = [...(u.shiftHistory ?? []), { shift: u.shift, from: u.shiftSince, to: new Date() }] as any;
+    }
     u.active = b.active;
   }
   await u.save();
