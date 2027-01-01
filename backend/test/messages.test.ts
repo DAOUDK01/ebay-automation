@@ -454,3 +454,58 @@ test("repair: legacy rows without a bodyVersion field; cut-off copies are queued
   const { extractUserText } = await import("../src/modules/messages/trading");
   assert.equal(extractUserText("Hi, saw this on eBay\nReply when you can"), "Hi, saw this on eBay\nReply when you can");
 });
+
+test("history: the buyer's other chats and eBay's whole conversation, each message once, nothing saved", async () => {
+  const reg = await fetch(`${base}/auth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: `h${Date.now()}@x.test`, password: "password-123", name: "H" }) });
+  const cookie = reg.headers.get("set-cookie")!.split(";")[0];
+  const store = await makeStore((await reg.json()).user.id);
+  const add = (key: string, buyer: string, itemId: string, hours: number, body: string, direction = "in") =>
+    Message.create({ storeId: store._id, key, threadKey: threadKeyOf(buyer, itemId), buyer, itemId, itemTitle: `Part ${itemId}`, direction, sender: direction === "in" ? buyer : SELLER, body, bodyFetched: true, read: false, receivedAt: new Date(ago(hours)) });
+  await add("a1", "Bob.B", "111", 5, "Hi, does it fit?");
+  await add("a2", "Bob.B", "111", 4, "Yes it does.", "out");
+  await add("b1", "Bob.B", "222", 900, "Old question about the mirror");
+  await add("b2", "Bob.B", "222", 1, "Newer, about the mirror");
+  await add("c1", "bob.b2", "111", 6, "Somebody else with a similar name");
+
+  const msg = (messageId: string, hours: number, messageBody: string, mine = false) => ({ messageId, createdDate: ago(hours), messageBody, senderUsername: mine ? SELLER : "bob.b", recipientUsername: mine ? "bob.b" : SELLER });
+  const asked: string[] = [];
+  const pages: Record<string, any[]> = {
+    X: [msg("1", 5, "Hi, does it  fit?"), msg("2", 4, "Yes it does.", true), msg("3", 3000, "First ever message"), msg("4", 2990, "Yes it does.", true), { ...msg("5", 10, "Not this buyer"), senderUsername: "zed" , recipientUsername: SELLER }],
+    Y: Array.from({ length: 60 }, (_, i) => msg(`y${i}`, 4000 + i, `line ${i}`)),
+  };
+  deps.sell = () => ({
+    async get(path: string, q: any) {
+      asked.push(path);
+      if (path.endsWith("/conversation")) {
+        assert.equal(q.other_party_username, "Bob.B");
+        return { total: 2, conversations: [{ conversationId: "Y", referenceType: "LISTING", referenceId: "333", conversationTitle: "Third" }, { conversationId: "X", referenceType: "LISTING", referenceId: "111" }] };
+      }
+      const all = pages[path.split("/").pop()!];
+      return { total: all.length, messages: all.slice(q.offset, q.offset + q.limit) };
+    },
+  }) as any;
+  const get = (key: string) => fetch(`${base}/stores/${store._id}/messages/threads/${threadIdOf(key)}/history`, { headers: { cookie } });
+
+  const before = await Message.countDocuments({ storeId: store._id });
+  const h = await (await get("bob.b|111")).json();
+  const bodies = h.messages.map((m: any) => m.body);
+  assert.deepEqual(bodies.slice(-5), ["First ever message", "Yes it does.", "Old question about the mirror", "Hi, does it fit?", "Yes it does."]);
+  assert.equal(h.messages.length, 65, "60 + 2 from eBay, 3 saved ones; duplicates, newer other chats and strangers left out");
+  assert.ok(!bodies.some((b: string) => /Somebody else|Not this buyer|Newer, about/.test(b)));
+  assert.deepEqual(h.messages.slice(-5).map((m: any) => m.other), [false, false, true, false, false]);
+  assert.equal(h.note, "");
+  assert.ok(asked[1].endsWith("/X"), "this item's conversation is read first");
+  assert.equal(await Message.countDocuments({ storeId: store._id }), before, "nothing saved");
+  assert.equal((await messagesCounts(store)).unreadMessages, 4);
+  assert.equal((await get("nobody|1")).status, 404);
+
+  // eBay down, or an account connected before the permission existed: what is saved still shows
+  deps.sell = () => ({ get: async () => { throw new Error("eBay API 500"); } }) as any;
+  const down = await (await get("bob.b|111")).json();
+  assert.equal(down.messages.length, 3);
+  assert.match(down.note, /couldn't be read from eBay/);
+  deps.sell = () => { throw new Error("unreadable account key"); };
+  assert.equal((await (await get("bob.b|111")).json()).messages.length, 3);
+  await Store.updateOne({ _id: store._id }, { $set: { "auth.scopes": [] } });
+  assert.match((await (await get("bob.b|111")).json()).note, /Reconnect/);
+});

@@ -48,6 +48,17 @@ export interface ThreadDetailResponse {
   cases: { _id: string; kind: string; ebayId: string; status: string; open: boolean; respondBy: string | null }[];
 }
 
+/** One message of the whole conversation with a buyer. `other`: it was about another item. */
+export type HistoryMessage = Pick<BuyerMessage, "_id" | "direction" | "sender" | "itemId" | "itemTitle" | "subject" | "body" | "read" | "receivedAt"> & { other?: boolean };
+
+export interface HistoryResponse {
+  messages: HistoryMessage[];
+  note: string;
+}
+
+/** How many messages a chat shows before "Show older messages" */
+export const RECENT_MESSAGES = 5;
+
 export interface ReplyTemplate {
   _id: string;
   name: string;

@@ -16,6 +16,7 @@ import { addUsage, monthSpend } from "../../models/Usage";
 import { PostOrderCase } from "../returns/model";
 import { assist, type AssistFn } from "./assist";
 import { draftReply, type DraftFn, type DraftInput } from "./draft";
+import { chatHistory } from "./history";
 import { Message, ReplyTemplate, threadIdOf, threadKeyFromId } from "./model";
 import { enqueue } from "../../services/jobs";
 import { MessageNotify } from "./notifications";
@@ -137,6 +138,14 @@ router.get("/threads/:id", async (req, res) => {
     listing,
     cases,
   });
+});
+
+/** The whole conversation with this buyer: the chat shows the last few and the rest on request */
+router.get("/threads/:id/history", async (req, res) => {
+  const store = await loadStore(req);
+  const history = await chatHistory(store, () => deps.sell(store), threadKeyFromId(String(req.params.id)));
+  if (!history) throw new HttpError(404, "Conversation not found");
+  res.json(history);
 });
 
 router.post("/threads/:id/read", async (req, res) => {
