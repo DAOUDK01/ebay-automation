@@ -6,10 +6,12 @@ const DAY = 24 * 3600_000;
 
 export interface Settings extends Record<ShiftKey, ShiftTimes> {
   lateAfterMin: number;
+  idleAfterMin: number;
+  promiseAfterHours: number;
 }
 export async function settingsOf(businessId: string): Promise<Settings> {
   const s: any = await TeamSettings.findOne({ userId: businessId }).lean();
-  return { morning: s?.morning ?? DEFAULT_TIMES.morning, evening: s?.evening ?? DEFAULT_TIMES.evening, lateAfterMin: s?.lateAfterMin ?? 10 };
+  return { morning: s?.morning ?? DEFAULT_TIMES.morning, evening: s?.evening ?? DEFAULT_TIMES.evening, lateAfterMin: s?.lateAfterMin ?? 10, idleAfterMin: s?.idleAfterMin ?? 10, promiseAfterHours: s?.promiseAfterHours ?? 5 };
 }
 export const shiftOf = (u: any): ShiftKey | null => (SHIFTS.includes(u?.shift) ? u.shift : null);
 

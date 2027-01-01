@@ -5,6 +5,7 @@ import { PageHeader, TabLink, Tabs } from "@/components/ui";
 
 const TABS = [
   { href: "/team", label: "Attendance" },
+  { href: "/team/promises", label: "Promised answers" },
   { href: "/team/summary", label: "Summary" },
   { href: "/team/shifts", label: "Shifts & days off" },
 ];

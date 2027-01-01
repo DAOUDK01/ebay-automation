@@ -11,6 +11,7 @@ import { dedupe, isPartNumberLike } from "../master/partNumbers";
 import { encrypt } from "../lib/crypto";
 import { agentOf, checkToken, cleanToken, DEFAULT_DAYS, deliveryState, sentAt } from "./catchup";
 import { AVAILABILITY, Lead, LEAD_STATUSES, LeadMessage, WatiSettings } from "./models";
+import { noteReply } from "../team/wati";
 import { analyzeLead, ingestMessage } from "./process";
 
 const uid = (req: Request) => new Types.ObjectId(req.userId!);
@@ -106,7 +107,9 @@ export function watiWebhookRouter() {
         // an agent answered in WATI (not the bot): it counts as their contact
         const operator = agentOf(b);
         if (!operator) return;
-        await recordReply(st.userId, { waId: String(b.waId), operator, text: String(b.text ?? ""), at });
+        const text = String(b.text ?? "");
+        await noteReply(st.userId, { waId: String(b.waId), operator, email: b.operatorEmail, text, type: String(b.type ?? "text"), conversationId: String(b.conversationId ?? ""), at });
+        await recordReply(st.userId, { waId: String(b.waId), operator, text, at });
         await WatiSettings.updateOne({ _id: st._id }, { $set: { lastReplyAt: new Date() } });
         return;
       }

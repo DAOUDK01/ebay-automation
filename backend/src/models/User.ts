@@ -24,6 +24,9 @@ const userSchema = new Schema(
     offDays: { type: [new Schema({ from: String, days: [Number] }, { _id: false })], default: undefined },
     /** an admin has seen the team alerts up to here */
     teamAlertsSeenAt: { type: Date, default: null },
+    /** the last WATI chat they opened from the Hub, and whose it was */
+    watiOpenedAt: { type: Date, default: null },
+    watiOpenedName: { type: String, default: "" },
     /** earlier times in a shift: who should have come on a past day */
     shiftHistory: { type: [new Schema({ shift: String, from: Date, to: Date }, { _id: false })], default: undefined },
   },

@@ -17,6 +17,45 @@ export interface Period {
   out: string | null;
   place?: Place;
   placeError?: PlaceError;
+  device?: "phone" | "computer";
+}
+
+/** see backend team/wati.ts */
+export interface WatiActivity {
+  /** null: not checked in */
+  state: "working" | "quiet" | "idle" | "unlinked" | "unknown" | null;
+  lastAt: string | null;
+  lastReplyAt: string | null;
+  lastOpenedAt: string | null;
+  lastOpenedName: string;
+  lastCallAt: string | null;
+  replies: number;
+  customers: number;
+  unread: number;
+  waiting: number;
+  waitingSince: string | null;
+  promised: number;
+  promisedDue: number;
+}
+/** a customer who was told "we will let you know" and heard nothing since */
+export interface Promised {
+  id: string;
+  memberId: string | null;
+  by: string;
+  name: string;
+  phone: string;
+  customerId: string | null;
+  chatLink: string;
+  text: string;
+  promisedAt: string;
+  lastAt: string;
+  dueAt: string;
+  due: boolean;
+}
+export interface Promises {
+  now: string;
+  afterHours: number;
+  promises: Promised[];
 }
 
 export interface Attendance {
@@ -46,12 +85,27 @@ export interface Shift {
   day: string;
   startsAt: string;
   endsAt: string;
-  people: (TeamPerson & Attendance)[];
+  people: (TeamPerson & Attendance & { /** null on a past day */ wati: WatiActivity | null })[];
 }
 export interface TeamBoard {
   today: string;
   now: string;
   lateAfterMin: number;
+  idleAfterMin: number;
+  promiseAfterHours: number;
+  /** null on a past day */
+  wati: {
+    /** false: WATI isn't telling the Hub about replies */
+    connected: boolean;
+    lastReplyAt: string | null;
+    /** WATI names that answer customers and belong to no login */
+    strangers: { name: string; lastReplyAt: string }[];
+    unassigned: { unread: number; waiting: number } | null;
+    unread: number;
+    waiting: number;
+    promised: number;
+    promisedDue: number;
+  } | null;
   shifts: Shift[];
   unplaced: TeamPerson[];
 }

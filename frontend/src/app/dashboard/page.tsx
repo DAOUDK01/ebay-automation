@@ -1,12 +1,13 @@
 "use client";
-import { Bell, CalendarCheck, ListTodo, Store as StoreIcon, UserCheck } from "lucide-react";
+import { Bell, CalendarCheck, Hourglass, ListTodo, Store as StoreIcon, UserCheck } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import useSWR from "swr";
 import { CheckInCard } from "@/components/CheckIn";
 import { CallButton } from "@/components/phone/CallButton";
 import { AlertList } from "@/components/team/AlertList";
-import { DayLegend, DayStrip, Led, ORDER, STATUS } from "@/components/team/bits";
+import { DayLegend, DayStrip, Led, looksOf, ORDER } from "@/components/team/bits";
+import { PromiseList, usePromises } from "@/components/team/Promises";
 import { Alert, Badge, Card, cx, Empty, SkeletonStats, SkeletonTable, Stat } from "@/components/ui";
 import { fetcher, timeAgo } from "@/lib/api";
 import { dayText, stageOf, type CrmCard } from "@/lib/customers";
@@ -69,7 +70,10 @@ function MemberView({ d, name }: { d: Dashboard; name: string }) {
       </Tiles>
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          <Next d={d} mine={own} />
+          <div className="space-y-6">
+            <PromisedCard mine />
+            <Next d={d} mine={own} />
+          </div>
         </div>
         <div className="space-y-6">
           <MyAttendance a={d.attendance} />
@@ -98,6 +102,7 @@ function AdminView({ d }: { d: Dashboard }) {
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <TeamNow />
+          <PromisedCard />
           <Next d={d} />
           <Stores />
         </div>
@@ -120,6 +125,24 @@ function AdminView({ d }: { d: Dashboard }) {
         </div>
       </div>
     </>
+  );
+}
+
+/** "we will let you know", and nothing since */
+function PromisedCard({ mine }: { mine?: boolean }) {
+  const { data } = usePromises();
+  if (!data || (!mine && !data.promises.length)) return null;
+  const due = data.promises.filter((p) => p.due).length;
+  return (
+    <Card
+      title={mine ? "You promised an answer" : "Promised an answer, still waiting"}
+      icon={Hourglass}
+      subtitle={due ? `${due} waiting for more than ${data.afterHours} hours` : `${mine ? "You told them" : "They were told"} “we will let you know”. ${mine ? "You are" : "The member is"} reminded after ${data.afterHours} hours.`}
+      bodyClassName="p-0"
+      actions={mine ? undefined : <More href="/team/promises">All</More>}
+    >
+      <PromiseList promises={mine ? data.promises : data.promises.slice(0, 5)} showBy={!mine} empty="No customer is waiting for an answer you promised." />
+    </Card>
   );
 }
 
@@ -199,15 +222,15 @@ function TeamNow() {
                 <div className="flex items-baseline justify-between gap-2">
                   <h3 className="text-sm font-medium text-slate-900">{SHIFT_LABEL[s.key]}</h3>
                   <span className="text-xs text-slate-500">
-                    {people.filter((p) => p.status === "active").length} of {people.length} active
+                    {people.filter((p) => p.status === "active").length} of {people.length} checked in
                   </span>
                 </div>
                 <ul className="mt-3 space-y-2.5">
                   {people.slice(0, 8).map((p) => (
                     <li key={p.id} className="flex items-center gap-2.5 text-sm">
-                      <Led status={p.status} />
+                      <Led status={p.status} looks={looksOf(p)} />
                       <span className="min-w-0 flex-1 truncate text-slate-800">{p.name}</span>
-                      <span className={cx("shrink-0 text-xs", STATUS[p.status].text)}>{p.status === "active" ? `Since ${clock(p.periods.at(-1)?.in)}` : STATUS[p.status].label}</span>
+                      <span className={cx("shrink-0 text-xs", looksOf(p).text)}>{p.status === "active" && p.wati?.state !== "idle" && p.wati?.state !== "unlinked" ? `Since ${clock(p.periods.at(-1)?.in)}` : looksOf(p).label}</span>
                     </li>
                   ))}
                   {people.length > 8 && <li className="text-xs text-slate-500">and {people.length - 8} more</li>}

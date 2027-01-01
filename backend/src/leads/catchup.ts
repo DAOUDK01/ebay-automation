@@ -13,6 +13,7 @@ import type { Types } from "mongoose";
 import { recordReply } from "../customers/link";
 import { decrypt } from "../lib/crypto";
 import { logger, sleep } from "../lib/logger";
+import { noteReply } from "../team/wati";
 import { LeadMessage, WatiSettings } from "./models";
 import { ingestMessage } from "./process";
 
@@ -148,7 +149,10 @@ async function storeMissing(userId: Types.ObjectId, c: Contact, msgs: any[]) {
     const at = sentAt(m);
     if (m.owner === true) {
       const operator = agentOf(m);
-      if (operator) await recordReply(userId, { waId: c.waId, operator, text: String(m.text ?? ""), at });
+      if (!operator) continue;
+      const text = String(m.text ?? "");
+      await noteReply(userId, { waId: c.waId, operator, email: m.operatorEmail, text, type: String(m.type ?? "text"), conversationId: String(m.conversationId ?? ""), at });
+      await recordReply(userId, { waId: c.waId, operator, text, at });
       continue;
     }
     if (known.has(String(m.id))) continue;

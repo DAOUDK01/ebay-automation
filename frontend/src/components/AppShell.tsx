@@ -8,6 +8,7 @@ import { GLOBAL_NAV, HOME, memberMayOpen } from "@/lib/nav";
 import type { User } from "@/lib/types";
 import { ShiftReminder } from "./CheckIn";
 import { Sidebar } from "./Sidebar";
+import { PromiseBell } from "./team/Promises";
 import { TeamBell } from "./TeamBell";
 import { Kbd, Spinner, cx } from "./ui";
 
@@ -103,7 +104,7 @@ export function AppShell({ children, header, actions, ambient }: { children: Rea
           </button>
           <div className="min-w-0 flex-1">{header}</div>
           <QuickLookup />
-          {data.user.role === "admin" && <TeamBell />}
+          {data.user.role === "admin" ? <TeamBell /> : <PromiseBell />}
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </header>
         <main className={cx("mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8", ambient && "relative")}>

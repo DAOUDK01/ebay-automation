@@ -104,7 +104,7 @@ export const GLOBAL_NAV: NavItem[] = [
   { label: "CRM", icon: Users, path: "/customers", memberPath: "/customers/pipeline", description: "Every lead and customer: team progress, pipeline, follow-ups and reports" },
   { label: "Calls", icon: Phone, path: "/calls", description: "Call customers and vendors, and see every call the team made" },
   { label: "Quotations", icon: FileText, path: "/quotes", description: "Quotations and tax invoices for customers" },
-  { label: "Team", icon: UserCheck, path: "/team", description: "Who is checked in, summaries, shifts and days off" },
+  { label: "Team", icon: UserCheck, path: "/team", description: "Who is checked in and active, promised answers, summaries and shifts" },
   { label: "Users", icon: UserCog, path: "/users", description: "Who can sign in, and what they can open" },
 ];
 

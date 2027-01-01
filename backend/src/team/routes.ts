@@ -1,5 +1,6 @@
 /** Shifts and attendance: admins place people in a shift and see who is in, everybody checks in and out for themselves. */
 import { Router } from "express";
+import { Types } from "mongoose";
 import { z } from "zod";
 import { isAdmin } from "../lib/access";
 import { HttpError, parseBody } from "../middleware/error";
@@ -8,6 +9,7 @@ import { everyone, personOf } from "../routes/users";
 import { Attendance, TeamSettings } from "./models";
 import { alertsOf, daysBetween, daysOffOn, entriesOf, isOff, settingsOf, shiftOf, stintIn, summaryOf, type Settings } from "./roster";
 import { SHIFTS, dayOf, isWorking, minutesLate, minutesLong, minutesWorked, shiftNow, shiftOn, statusOf, type Occurrence, type ShiftKey } from "./shifts";
+import { markDone, owedTo, watiBoard } from "./wati";
 import { writeSummary } from "./write";
 
 /** how somebody is doing in this shift, for the board and for themselves */
@@ -47,7 +49,7 @@ const close = (a: any, at: Date | null) =>
  * Starts work in this shift, and ends whatever was `open`. The caller reads that before deciding to start:
  * read here, a second click could end what the first has just begun.
  */
-async function startWork(businessId: string, memberId: string, open: any[], shift: ShiftKey, o: Occurrence, now: Date, s: Settings, since: Date | null | undefined, off: boolean) {
+async function startWork(businessId: string, memberId: string, open: any[], shift: ShiftKey, o: Occurrence, now: Date, s: Settings, since: Date | null | undefined, off: boolean, device?: "phone" | "computer") {
   for (const a of open) await close(a, isWorking(a, now) ? now : null);
   try {
     // of two clicks at once the second finds it open, tries to insert, and stops at the unique index
@@ -55,7 +57,7 @@ async function startWork(businessId: string, memberId: string, open: any[], shif
       { memberId, day: o.day, shift, openSince: null },
       {
         $setOnInsert: { userId: businessId, startsAt: o.startsAt, endsAt: o.endsAt, closesAt: o.closesAt, lateMin: off ? 0 : minutesLate(o, now, s.lateAfterMin, since) },
-        $push: { periods: { in: now, out: null } },
+        $push: { periods: { in: now, out: null, ...(device ? { device } : {}) } },
         $set: { openSince: now, lastSeenAt: now },
       },
       { upsert: true },
@@ -116,7 +118,8 @@ export function teamRouter() {
   r.post("/me/check-in", async (req, res) => {
     const { now, s, u, shift, o, a, open, goOn } = await mine(req);
     if (!shift || !o) throw new HttpError(400, "You aren't in a shift yet. Ask an admin to add you.");
-    if (goOn || !(a && isWorking(a, now))) await startWork(req.userId!, req.member!.id, open, shift, o, now, s, u?.shiftSince, isOff(u, o.day));
+    const device = /Mobi|Android|iPhone|iPad/i.test(req.get("user-agent") ?? "") ? "phone" : "computer";
+    if (goOn || !(a && isWorking(a, now))) await startWork(req.userId!, req.member!.id, open, shift, o, now, s, u?.shiftSince, isOff(u, o.day), device);
     res.json((await mine(req)).json);
   });
 
@@ -151,6 +154,27 @@ export function teamRouter() {
     res.json({ ok: true });
   });
 
+  /** they opened a customer's WATI chat from the Hub: WATI itself doesn't tell when somebody opens one */
+  r.post("/me/opened", async (req, res) => {
+    const { name } = parseBody(z.object({ name: z.string().trim().max(200).default("") }), req.body ?? {});
+    await User.updateOne({ _id: req.member!.id }, { $set: { watiOpenedAt: new Date(), watiOpenedName: name.slice(0, 100) } });
+    res.json({ ok: true });
+  });
+
+  /** customers who were promised an answer and are still waiting: a member's own, or everybody's for an admin */
+  r.get("/promises", async (req, res) => {
+    const now = new Date();
+    const [people, s] = await Promise.all([everyone(req.userId!), settingsOf(req.userId!)]);
+    const all = await owedTo(new Types.ObjectId(req.userId!), people, s.promiseAfterHours, now);
+    const { id, admin } = req.member!;
+    res.json({ now, afterHours: s.promiseAfterHours, promises: admin ? all : all.filter((p) => p.memberId === id) });
+  });
+  r.post("/promises/:id/done", async (req, res) => {
+    const { id, name, admin } = req.member!;
+    if (!(await markDone(new Types.ObjectId(req.userId!), String(req.params.id), name, await everyone(req.userId!), admin ? null : id))) throw new HttpError(404, "This promise is no longer open");
+    res.json({ ok: true });
+  });
+
   // ------------------------------------------------------------- admins (lib/access.ts keeps members out)
   /** both shifts as they are now, or as they were on ?day=2026-12-31 */
   r.get("/", async (req, res) => {
@@ -182,15 +206,22 @@ export function teamRouter() {
           // without a check-in only whoever belonged to the shift that day, up to its end
           const stint = stintIn(u, key, o);
           if (!a && !stint) return [];
-          return [{ ...person(u), ...view((a ?? o) as Occurrence, a, now, s, stint?.from, isOff(u, o.day)) }];
+          return [{ ...person(u), ...view((a ?? o) as Occurrence, a, now, s, stint?.from, isOff(u, o.day)), record: a ?? null }];
         }
         if (!inIt || u.active === false) return [];
         const shown = pick(own, key, o, now);
-        return [{ ...person(u), ...view((shown ?? o) as Occurrence, shown, now, s, u.shiftSince, isOff(u, (shown ?? o).day)) }];
+        return [{ ...person(u), ...view((shown ?? o) as Occurrence, shown, now, s, u.shiftSince, isOff(u, (shown ?? o).day)), record: shown }];
       });
       return { key, ...s[key], day: o.day, startsAt: o.startsAt, endsAt: o.endsAt, people: rows };
     });
-    res.json({ today: dayOf(now), now, lateAfterMin: s.lateAfterMin, shifts, unplaced: people.filter((u: any) => !shiftOf(u) && u.active !== false).map(person) });
+    const shown = new Map(shifts.flatMap((x) => x.people.map((p) => [p.id, { a: p.record, active: p.status === "active" }] as const)));
+    const wati = day.data ? null : await watiBoard(new Types.ObjectId(req.userId!), people, s, shown, now);
+    res.json({
+      today: dayOf(now), now, lateAfterMin: s.lateAfterMin, idleAfterMin: s.idleAfterMin, promiseAfterHours: s.promiseAfterHours,
+      wati: wati?.summary ?? null,
+      shifts: shifts.map((x) => ({ ...x, people: x.people.map(({ record: _, ...p }) => ({ ...p, wati: wati?.views.get(p.id) ?? null })) })),
+      unplaced: people.filter((u: any) => !shiftOf(u) && u.active !== false).map(person),
+    });
   });
 
   /** who came, came late or didn't come, today and the two days before */
@@ -255,7 +286,7 @@ export function teamRouter() {
   r.put("/settings", async (req, res) => {
     const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "use a time like 09:00");
     const times = z.object({ start: time, end: time }).refine((t) => minutesLong(t) >= 60 && minutesLong(t) <= 16 * 60, "a shift lasts 1 to 16 hours");
-    const b = parseBody(z.object({ morning: times, evening: times, lateAfterMin: z.number().int().min(0).max(120) }), req.body);
+    const b = parseBody(z.object({ morning: times, evening: times, lateAfterMin: z.number().int().min(0).max(120), idleAfterMin: z.number().int().min(3).max(240).optional(), promiseAfterHours: z.number().min(1).max(72).optional() }), req.body);
     await TeamSettings.updateOne({ userId: req.userId }, { $set: b }, { upsert: true });
     res.json({ ok: true });
   });

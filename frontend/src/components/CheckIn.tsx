@@ -175,7 +175,7 @@ export function CheckInCard({ user }: { user: User }) {
       <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-900/5 pt-3 text-xs text-slate-500">
         <MapPin aria-hidden className="h-3.5 w-3.5 shrink-0" />
         {!working ? (
-          <span>When you check in, your browser asks for your location. Your admin sees it with your check-in and check-out times and when you last used the Hub.</span>
+          <span>When you check in, your browser asks for your location. Your admin sees it with your check-in and check-out times, when you last used the Hub, and your activity in WATI: your replies and the chats you open from here.</span>
         ) : locating ? (
           <span role="status">Finding your location. If your browser asks, choose Allow.</span>
         ) : last?.place ? (

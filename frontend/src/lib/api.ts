@@ -24,6 +24,9 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
 
 export const fetcher = (path: string) => api(path);
 
+/** Tell the Hub that a customer's WATI chat was opened: WATI doesn't report that itself. */
+export const openedChat = (name: string) => void api("/team/me/opened", { body: { name } }).catch(() => undefined);
+
 export const money = (n: number | null | undefined, cur = "USD") =>
   n === null || n === undefined || Number.isNaN(n)
     ? "—"

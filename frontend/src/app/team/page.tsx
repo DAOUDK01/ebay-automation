@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Moon, Sun, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
-import { Led, ORDER, PlaceText, STATUS } from "@/components/team/bits";
+import { Led, looksOf, ORDER, PlaceText } from "@/components/team/bits";
 import { Alert, Button, Card, cx, Loading, Stat } from "@/components/ui";
 import { fetcher, timeAgo } from "@/lib/api";
 import { live } from "@/lib/live";
@@ -24,6 +24,8 @@ export default function TeamPage() {
   const go = (d: string) => setDay(d >= data.today ? "" : d);
   const shift = data.shifts.find((s) => s.key === shown?.shift);
   const person = shift?.people.find((p) => p.id === shown?.id);
+  const idle = all.filter((p) => p.wati?.state === "idle").length;
+  const w = data.wati;
 
   return (
     <div className="space-y-6">
@@ -44,12 +46,28 @@ export default function TeamPage() {
       </div>
       {error && <Alert kind="warning">Couldn&apos;t refresh: {error.message}</Alert>}
       {!day && (
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat label="Active" value={count("active")} tone="green" />
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+          <Stat label="Checked in" value={count("active")} tone="green" hint={[`${count("out")} checked out`, count("no_checkout") && `${count("no_checkout")} didn't check out`].filter(Boolean).join(" · ")} />
+          <Stat
+            label="Not active in WATI"
+            value={w?.connected ? idle : "—"}
+            tone={idle ? "yellow" : "default"}
+            hint={w?.connected ? `Checked in, customers wait, nothing done for ${data.idleAfterMin} min` : "WATI isn't reporting replies"}
+          />
           <Stat label="Not checked in" value={count("late", "missed", "due")} tone={count("late", "missed") ? "red" : "default"} hint="Their shift has started" />
-          <Stat label="Checked out" value={count("out")} hint={count("no_checkout") ? `${count("no_checkout")} didn't check out` : undefined} />
           <Stat label="Came late" value={all.filter((p) => p.lateMin > 0).length} hint={`More than ${data.lateAfterMin} minutes after the start`} />
+          {w && (
+            <>
+              <Stat label="Messages not answered" value={w.unread} tone={w.unread ? "yellow" : "default"} hint={`From ${w.waiting} ${w.waiting === 1 ? "customer" : "customers"}, last 7 days${w.unassigned ? ` · ${w.unassigned.waiting} without an agent` : ""}`} href="/customers/followups" />
+              <Stat label="Promised, not answered" value={w.promised} tone={w.promisedDue ? "red" : "default"} hint={w.promisedDue ? `${w.promisedDue} for more than ${data.promiseAfterHours} h` : "Told “we will let you know”"} href="/team/promises" />
+            </>
+          )}
         </div>
+      )}
+      {w && !w.connected && (
+        <Alert kind="warning">
+          {w.lastReplyAt ? `WATI last reported a reply ${timeAgo(w.lastReplyAt)}` : "WATI has never reported a reply"}, so the Hub can&apos;t tell who is active. In WATI, under Connectors &gt; Webhooks, switch on &quot;Session Message Sent&quot; for the Hub&apos;s address.
+        </Alert>
       )}
       {data.shifts.map((s) => (
         <ShiftPanel key={s.key} s={s} live={!day} onShow={(id) => setShown({ id, shift: s.key })} />
@@ -62,6 +80,15 @@ export default function TeamPage() {
           </Link>
         </p>
       )}
+      {w && w.strangers.length > 0 && (
+        <p className="text-sm text-slate-500">
+          Also answering in WATI, but no login has this name: {w.strangers.map((x) => `${x.name} (${timeAgo(x.lastReplyAt)})`).join(", ")}. Use the same name under{" "}
+          <Link href="/users" className="font-medium text-brand-700 hover:underline">
+            Users
+          </Link>{" "}
+          to see their activity.
+        </p>
+      )}
       {shift && person && <Details p={person} s={shift} live={!day} onClose={() => setShown(null)} />}
     </div>
   );
@@ -70,12 +97,13 @@ export default function TeamPage() {
 function ShiftPanel({ s, live, onShow }: { s: Shift; live: boolean; onShow: (id: string) => void }) {
   const people = [...s.people].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.name.localeCompare(b.name));
   const active = people.filter((p) => p.status === "active").length;
+  const idle = people.filter((p) => p.wati?.state === "idle").length;
   return (
     <Card
       title={SHIFT_LABEL[s.key]}
       icon={s.key === "morning" ? Sun : Moon}
       subtitle={`${dayLabel(s.day)}, ${clock(s.startsAt)} to ${clock(s.endsAt)}`}
-      actions={live && people.length > 0 && <span className="text-xs font-medium text-slate-600">{`${active} of ${people.length} active`}</span>}
+      actions={live && people.length > 0 && <span className="text-xs font-medium text-slate-600">{`${active} of ${people.length} checked in${idle ? `, ${idle} not active` : ""}`}</span>}
       bodyClassName="rounded-b-xl bg-slate-200/50 p-4"
     >
       {people.length ? (
@@ -94,23 +122,32 @@ function ShiftPanel({ s, live, onShow }: { s: Shift; live: boolean; onShow: (id:
 }
 
 function Tile({ p, onShow }: { p: Row; onShow: () => void }) {
+  const looks = looksOf(p);
+  const w = p.wati;
   return (
     <button
       type="button"
       onClick={onShow}
       className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-slate-300 bg-white text-left shadow-sm transition hover:border-brand-500 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
     >
-      <span className={cx("flex w-full items-center gap-3 border-b px-4 py-3", STATUS[p.status].shade)}>
-        <Led status={p.status} />
+      <span className={cx("flex w-full items-center gap-3 border-b px-4 py-3", looks.shade)}>
+        <Led status={p.status} looks={looks} />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">{p.name}</span>
         {!p.on && <span className="shrink-0 text-xs text-slate-500">Login turned off</span>}
-        <span className={cx("shrink-0 text-xs font-medium", STATUS[p.status].text)}>{STATUS[p.status].label}</span>
+        <span className={cx("shrink-0 text-xs font-medium", looks.text)}>{looks.label}</span>
       </span>
       <span className="grid w-full grid-cols-3 gap-2 px-4 py-3 text-xs text-slate-500">
         <Small label="In" value={clock(p.checkInAt)} note={p.lateMin > 0 ? `${duration(p.lateMin)} late` : ""} />
         <Small label="Out" value={clock(p.checkOutAt)} />
         <Small label="Hours" value={p.checkInAt ? hours(p) : "—"} />
       </span>
+      {w && p.checkInAt && (
+        <span className="mt-auto grid w-full grid-cols-3 gap-2 border-t border-slate-100 px-4 py-3 text-xs text-slate-500">
+          <Small label="Last in WATI" value={w.lastAt ? timeAgo(w.lastAt) : "Not seen"} />
+          <Small label="Replies" value={String(w.replies)} />
+          <Small label="Not answered" value={String(w.unread)} note={w.promisedDue ? `${w.promisedDue} ${w.promisedDue === 1 ? "promise" : "promises"} overdue` : ""} />
+        </span>
+      )}
     </button>
   );
 }
@@ -132,6 +169,7 @@ function Details({ p, s, live, onClose }: { p: Row; s: Shift; live: boolean; onC
     const d = box.current;
     if (d && !d.open) d.showModal();
   }, []);
+  const w = p.wati;
   const quiet = p.lastSeenAt ? (Date.now() - Date.parse(p.lastSeenAt)) / 60_000 : 0;
   return (
     <dialog
@@ -153,8 +191,8 @@ function Details({ p, s, live, onClose }: { p: Row; s: Shift; live: boolean; onC
         </header>
         <div className="flex-1 space-y-6 px-6 py-5 text-sm">
           <div>
-            <p className={cx("flex items-center gap-3 font-medium", STATUS[p.status].text)}>
-              <Led status={p.status} /> {STATUS[p.status].label}
+            <p className={cx("flex items-center gap-3 font-medium", looksOf(p).text)}>
+              <Led status={p.status} looks={looksOf(p)} /> {looksOf(p).label}
             </p>
             <p className="mt-1 text-slate-500">
               {SHIFT_LABEL[s.key]}, {dayLabel(s.day)}, {clock(s.startsAt)} to {clock(s.endsAt)}
@@ -165,6 +203,25 @@ function Details({ p, s, live, onClose }: { p: Row; s: Shift; live: boolean; onC
             <Fact label="Late" value={p.lateMin ? duration(p.lateMin) : p.checkInAt ? "No" : "—"} />
             {live && p.status === "active" && p.lastSeenAt && <Fact label="Last used the Hub" value={quiet < 3 ? "Just now" : timeAgo(p.lastSeenAt)} warn={quiet >= 15} />}
           </dl>
+          {w && (
+            <div>
+              <h3 className="font-medium text-slate-900">WATI</h3>
+              <dl className="mt-2 space-y-2.5">
+                <Fact label="Last reply" value={w.lastReplyAt ? timeAgo(w.lastReplyAt) : "None seen yet"} warn={w.state === "idle" || w.state === "unlinked"} />
+                <Fact label="Last chat opened from the Hub" value={w.lastOpenedAt ? `${timeAgo(w.lastOpenedAt)}${w.lastOpenedName ? `, ${w.lastOpenedName}` : ""}` : "—"} />
+                {w.lastCallAt && <Fact label="Last call" value={timeAgo(w.lastCallAt)} />}
+                <Fact label="Replies this shift" value={w.replies ? `${w.replies} to ${w.customers} ${w.customers === 1 ? "customer" : "customers"}` : "0"} />
+                <Fact label="Messages not answered" value={w.unread ? `${w.unread} from ${w.waiting} ${w.waiting === 1 ? "customer" : "customers"}` : "0"} warn={w.unread > 0} />
+                {w.waitingSince && <Fact label="Longest waiting" value={`since ${timeAgo(w.waitingSince)}`} />}
+                <Fact label="Promised, not answered" value={w.promised ? `${w.promised}${w.promisedDue ? `, ${w.promisedDue} overdue` : ""}` : "0"} warn={w.promisedDue > 0} />
+              </dl>
+              <p className="mt-2.5 text-xs text-slate-500">
+                {w.state === "unlinked"
+                  ? `No WATI reply from ${p.name} was seen yet. Their name here and in WATI should be the same.`
+                  : "WATI reports replies, not chats that are only opened there. Chats opened from the Hub and calls count too."}
+              </p>
+            </div>
+          )}
           <div>
             <h3 className="font-medium text-slate-900">Check-ins</h3>
             {p.periods.length ? (
@@ -175,7 +232,7 @@ function Details({ p, s, live, onClose }: { p: Row; s: Shift; live: boolean; onC
                       {clock(x.in)} to {x.out ? clock(x.out) : forgotten(p, i) ? "unknown (didn't check out)" : "now"}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      Location: <PlaceText place={x.place} error={x.placeError} since={x.in} />
+                      {x.device && `On a ${x.device} · `}Location: <PlaceText place={x.place} error={x.placeError} since={x.in} />
                     </p>
                   </li>
                 ))}
@@ -188,6 +245,9 @@ function Details({ p, s, live, onClose }: { p: Row; s: Shift; live: boolean; onC
         <footer className="flex flex-wrap gap-4 border-t border-slate-100 px-6 py-4 text-sm font-medium text-brand-700">
           <Link href="/team/summary" className="hover:underline">
             Summary
+          </Link>
+          <Link href="/team/promises" className="hover:underline">
+            Promised answers
           </Link>
           {p.on && (
             <Link href="/team/shifts" className="hover:underline">

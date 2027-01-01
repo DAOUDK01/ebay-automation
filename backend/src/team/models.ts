@@ -10,6 +10,10 @@ const settingsSchema = new Schema(
     evening: times(DEFAULT_TIMES.evening),
     /** minutes after the start that still count as on time */
     lateAfterMin: { type: Number, default: 10 },
+    /** this long without a WATI reply, an opened chat or a call, while customers wait = not active */
+    idleAfterMin: { type: Number, default: 10 },
+    /** remind of "we will let you know" after this long */
+    promiseAfterHours: { type: Number, default: 5 },
   },
   { timestamps: true },
 );
@@ -37,6 +41,8 @@ const attendanceSchema = new Schema(
           place: { type: new Schema({ lat: Number, lng: Number, accuracy: Number, at: Date }, { _id: false }), default: undefined },
           /** why there is no place: "denied" (they said no) or "unavailable" */
           placeError: { type: String, default: undefined },
+          /** checked in on a "phone" or a "computer", as far as the browser says */
+          device: { type: String, default: undefined },
         },
         { _id: false },
       ),

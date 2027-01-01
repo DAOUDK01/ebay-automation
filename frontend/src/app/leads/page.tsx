@@ -9,7 +9,7 @@ import { DeliveryWarning } from "@/components/leads/DeliveryWarning";
 import { CallButton } from "@/components/phone/CallButton";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, Empty, Pagination, Spinner, cx } from "@/components/ui";
-import { api, dateTime, fetcher, money, timeAgo } from "@/lib/api";
+import { api, dateTime, fetcher, money, openedChat, timeAgo } from "@/lib/api";
 import { AVAIL, LEAD_STATUSES, type Availability, type Lead, type LeadMessage, type LeadSettings, type Match } from "@/lib/leads";
 import { useMe } from "@/lib/me";
 
@@ -304,7 +304,7 @@ function LeadDetail({ id, team, onChanged, onClose }: { id: string; team: string
       actions={
         <div className="flex items-center gap-1">
           {l.watiLink && (
-            <a href={l.watiLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm font-medium text-emerald-700 hover:bg-emerald-50">
+            <a href={l.watiLink} onClick={() => openedChat(who(l))} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm font-medium text-emerald-700 hover:bg-emerald-50">
               <MessageCircle className="h-4 w-4" /> Open chat in WATI
             </a>
           )}

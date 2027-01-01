@@ -10,7 +10,7 @@ import { CustomerForm, useTeam } from "@/components/customers/CustomerForm";
 import { CallButton } from "@/components/phone/CallButton";
 import { toast } from "@/components/toast";
 import { Alert, Badge, Button, Card, cx, Loading } from "@/components/ui";
-import { api, dateTime, fetcher, timeAgo } from "@/lib/api";
+import { api, dateTime, fetcher, openedChat, timeAgo } from "@/lib/api";
 import {
   ACTIVITIES, addDays, carText, CONDITIONS, dayText, fieldsOf, INTERESTS, labelOf, nameOf, PART_CATEGORIES, SOURCES, stageOf, STAGES, TYPES,
   type Activity, type Customer, type CustomerPage, type LogType,
@@ -133,7 +133,7 @@ export default function CustomerDetailPage() {
         <div className="flex flex-wrap gap-2">
           {c.waNumber && (
             <>
-              <a className={linkButton} href={c.chatLink || `https://wa.me/${c.waNumber}`} target="_blank" rel="noreferrer">
+              <a className={linkButton} href={c.chatLink || `https://wa.me/${c.waNumber}`} onClick={() => openedChat(nameOf(c))} target="_blank" rel="noreferrer">
                 <MessageCircle className="h-4 w-4 text-emerald-600" /> {c.chatLink ? "Chat in WATI" : "WhatsApp"}
               </a>
               {c.doNotCall ? <Badge color="red">Do not call</Badge> : <CallButton number={c.phone} name={nameOf(c)} label="Call" />}

@@ -1,6 +1,6 @@
 import { ExternalLink } from "lucide-react";
 import { cx } from "@/components/ui";
-import { clock, dayLabel, RESULT, type AttendanceSummary, type Place, type PlaceError, type ShiftStatus } from "@/lib/team";
+import { clock, dayLabel, duration, RESULT, type AttendanceSummary, type Period, type Place, type PlaceError, type ShiftStatus, type WatiActivity } from "@/lib/team";
 
 export const STATUS: Record<ShiftStatus, { label: string; led: string; text: string; /** behind the name on their card */ shade: string }> = {
   active: { label: "Active", led: "text-emerald-500", text: "text-emerald-700", shade: "bg-emerald-50 border-emerald-200" },
@@ -15,8 +15,23 @@ export const STATUS: Record<ShiftStatus, { label: string; led: string; text: str
 /** who needs attention first */
 export const ORDER: ShiftStatus[] = ["late", "missed", "due", "active", "no_checkout", "out", "upcoming", "off"];
 
+type Looks = (typeof STATUS)[ShiftStatus];
+type Watched = { status: ShiftStatus; periods: Period[]; wati: WatiActivity | null };
+
+/** minutes since they last did something in WATI, or since they came in */
+export const quietMin = (p: Watched) => Math.max(0, Math.floor((Date.now() - Math.max(Date.parse(p.wati?.lastAt ?? "") || 0, Date.parse(p.periods.at(-1)?.in ?? "") || 0)) / 60_000));
+
+/** their status, and for those who are checked in whether they are working */
+export function looksOf(p: Watched): Looks {
+  if (p.status !== "active") return STATUS[p.status];
+  if (p.wati?.state === "idle") return { ...STATUS.no_checkout, label: `Not active, ${duration(quietMin(p))}` };
+  if (p.wati?.state === "quiet") return { ...STATUS.active, label: "Active, nobody waiting" };
+  if (p.wati?.state === "unlinked") return { ...STATUS.no_checkout, label: "Not seen in WATI yet" };
+  return p.wati?.state === "unknown" ? { ...STATUS.active, label: "Checked in" } : STATUS.active;
+}
+
 /** the lamp of a status; grey ones don't shine */
-export const Led = ({ status }: { status: ShiftStatus }) => <span aria-hidden className={cx("led", STATUS[status].led, STATUS[status].led.includes("slate") && "led-off")} />;
+export const Led = ({ status, looks = STATUS[status] }: { status: ShiftStatus; looks?: Looks }) => <span aria-hidden className={cx("led", looks.led, looks.led.includes("slate") && "led-off")} />;
 
 const within = (m: number) => (m < 1000 ? `within ${Math.max(1, Math.round(m))} m` : `only roughly, within ${Math.round(m / 1000)} km`);
 

@@ -101,6 +101,8 @@ export default function TeamShiftsPage() {
 function TimesForm({ board, onSaved }: { board: TeamBoard; onSaved: () => void }) {
   const [t, setT] = useState(() => Object.fromEntries(board.shifts.map((s) => [s.key, { start: s.start, end: s.end }])) as Record<ShiftKey, { start: string; end: string }>);
   const [late, setLate] = useState(String(board.lateAfterMin));
+  const [idle, setIdle] = useState(String(board.idleAfterMin));
+  const [remind, setRemind] = useState(String(board.promiseAfterHours));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function save(e: FormEvent) {
@@ -108,8 +110,8 @@ function TimesForm({ board, onSaved }: { board: TeamBoard; onSaved: () => void }
     setBusy(true);
     setError("");
     try {
-      await api("/team/settings", { method: "PUT", body: { ...t, lateAfterMin: Number(late) } });
-      toast.success("Shift times saved");
+      await api("/team/settings", { method: "PUT", body: { ...t, lateAfterMin: Number(late), idleAfterMin: Number(idle), promiseAfterHours: Number(remind) } });
+      toast.success("Saved");
       onSaved();
     } catch (err: any) {
       setError(err.message);
@@ -118,7 +120,7 @@ function TimesForm({ board, onSaved }: { board: TeamBoard; onSaved: () => void }
     }
   }
   return (
-    <Card title="Shift times" subtitle="Pakistan time. Check-ins already recorded keep the times they were made under.">
+    <Card title="Times and limits" subtitle="Pakistan time. Check-ins already recorded keep the times they were made under.">
       <form onSubmit={save} className="space-y-4">
         {error && <Alert>{error}</Alert>}
         <div className="grid gap-4 md:grid-cols-3">
@@ -136,9 +138,19 @@ function TimesForm({ board, onSaved }: { board: TeamBoard; onSaved: () => void }
             <span className="label">Late after (minutes)</span>
             <input type="number" required min={0} max={120} className="input" value={late} onChange={(e) => setLate(e.target.value)} />
           </label>
+          <label className="block">
+            <span className="label">Not active after (minutes)</span>
+            <input type="number" required min={3} max={240} className="input" value={idle} onChange={(e) => setIdle(e.target.value)} />
+            <span className="mt-1 block text-xs text-slate-500">Without a WATI reply, an opened chat or a call, while customers wait</span>
+          </label>
+          <label className="block">
+            <span className="label">Remind of a promised answer after (hours)</span>
+            <input type="number" required min={1} max={72} className="input" value={remind} onChange={(e) => setRemind(e.target.value)} />
+            <span className="mt-1 block text-xs text-slate-500">After &quot;we will let you know&quot; and no answer since</span>
+          </label>
         </div>
         <Button type="submit" loading={busy}>
-          Save times
+          Save
         </Button>
       </form>
     </Card>
