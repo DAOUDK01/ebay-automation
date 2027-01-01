@@ -221,7 +221,8 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   }, [busy, wanted]);
 
   useEffect(() => {
-    if (!connected) {
+    // inside the phone app calls go out on the phone itself: no second line next to the computer's
+    if (!connected || navigator.userAgent.includes("PartsBazar360HubApp")) {
       setConn("off");
       return;
     }
