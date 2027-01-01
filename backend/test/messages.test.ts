@@ -267,7 +267,7 @@ test("API: threads, read, reply (confirm-gated), templates, Claude draft", async
     return { text: "Hi buyer_bob, yes - it fits a 2019 Camry SE. Thanks, Demo Parts Outlet", costUsd: 0.002, inputTokens: 900, outputTokens: 60 };
   };
   const callsBefore = t.calls.length;
-  const draft = await req(`/threads/${bob.id}/draft`, { instructions: "keep it short" });
+  const draft = await req(`/threads/${bob.id}/draft`, { instructions: "keep it short", facts: "We have two in stock" });
   assert.equal(draft.status, 200);
   assert.match((await draft.json()).text, /2019 Camry SE/);
   assert.equal(t.calls.length, callsBefore, "draft never calls eBay");
@@ -278,6 +278,7 @@ test("API: threads, read, reply (confirm-gated), templates, Claude draft", async
   assert.deepEqual((input.listing as any).compatibility, [{ Year: "2019", Make: "Toyota", Model: "Camry", Trim: "SE" }]);
   assert.deepEqual((input.listing as any).itemSpecifics, { Brand: ["Toyota"], Placement: ["Rear"] });
   assert.equal(input.instructions, "keep it short");
+  assert.equal(input.teamNotes, "We have two in stock");
   assert.equal((await Usage.findOne({ storeId: store._id }).lean())?.usd, 0.002);
 
   // over budget -> refused before calling Claude

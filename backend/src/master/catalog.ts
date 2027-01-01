@@ -14,7 +14,7 @@ import { EbayRateLimited } from "../lib/ebay/trading";
 import type { CompatRow, EbayItem } from "../lib/ebay/types";
 import { Listing } from "../models/Listing";
 import { Proposal } from "../models/Proposal";
-import type { StoreDocument } from "../models/Store";
+import { Store, type StoreDocument } from "../models/Store";
 import { InventoryItem } from "../modules/inventory/model";
 import type { SyncContext, SyncResult } from "../modules/types";
 import { ListingPart } from "./models";
@@ -23,6 +23,9 @@ import { dedupe, isPartNumberLike, listingPartNumbers, normPn } from "./partNumb
 export const DETAILS_PER_RUN = Math.max(0, Number(process.env.CATALOG_DETAILS_PER_RUN ?? 40));
 /** over all stores, in any 24 hours (40 every 15 minutes was 3,800 a day, and everything else got error 518) */
 export const DETAILS_PER_DAY = Math.max(0, Number(process.env.CATALOG_DETAILS_PER_DAY ?? 1500));
+/** every Customer Service account needs calls for its messages and stock: these reads give way (a search reads what it needs anyway) */
+const PER_SERVICE_ACCOUNT = 100;
+const MIN_PER_DAY = 500;
 /** full listings are read again after this long, or as soon as their title changes */
 export const DETAILS_MAX_AGE_DAYS = 30;
 /** a listing eBay failed to return is tried again after this long */
@@ -173,7 +176,11 @@ async function dueForDetails(store: StoreDocument, limit: number): Promise<strin
   return [...never, ...stale].map((p) => p.itemId);
 }
 
-export async function syncCatalog(ctx: SyncContext, perRun = DETAILS_PER_RUN, perDay = DETAILS_PER_DAY): Promise<SyncResult> {
+async function detailsPerDay() {
+  return Math.min(DETAILS_PER_DAY, Math.max(MIN_PER_DAY, DETAILS_PER_DAY - PER_SERVICE_ACCOUNT * (await Store.countDocuments({ purpose: "service" }))));
+}
+
+export async function syncCatalog(ctx: SyncContext, perRun = DETAILS_PER_RUN, perDay?: number): Promise<SyncResult> {
   const { store } = ctx;
   // only what changed since the last run (with some overlap for writes that were under way)
   const startedAt = new Date();
@@ -183,7 +190,7 @@ export async function syncCatalog(ctx: SyncContext, perRun = DETAILS_PER_RUN, pe
   let read = 0;
   let limited = false;
   const today = await ListingPart.countDocuments({ detailsAt: { $gte: new Date(Date.now() - 86400_000) } });
-  for (const itemId of await dueForDetails(store, Math.min(perRun, perDay - today))) {
+  for (const itemId of await dueForDetails(store, Math.min(perRun, (perDay ?? (await detailsPerDay())) - today))) {
     try {
       if (await loadDetails(store, ctx.clients.trading, itemId)) read++;
     } catch (e) {

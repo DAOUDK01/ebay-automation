@@ -13,7 +13,7 @@ import { TemplatesPicker } from "./TemplatesPicker";
  * Reply editor: write, use a template or "Draft with Claude" (fills the box, never sends).
  * Sending always goes through a confirm dialog.
  */
-export function ReplyBox({ storeId, thread, onSent }: { storeId: string; thread: ThreadDetailResponse["thread"]; onSent: () => void }) {
+export function ReplyBox({ storeId, thread, found, onSent }: { storeId: string; thread: ThreadDetailResponse["thread"]; /** an answer of the assistant to write a reply from; `n` counts up with each one */ found?: { text: string; n: number }; onSent: () => void }) {
   const draftKey = `reply-draft:${storeId}:${thread.id}`;
   const [text, setText] = useState("");
   const [instructions, setInstructions] = useState("");
@@ -40,12 +40,19 @@ export function ReplyBox({ storeId, thread, onSent }: { storeId: string; thread:
     }
   }, [draftKey, text]);
 
-  async function draft() {
+  // the answer itself is for the team (it can name what vendors charge), so Claude writes the reply
+  useEffect(() => {
+    if (found?.n) void draft(found.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [found?.n]);
+
+  async function draft(facts?: string) {
+    if (drafting) return;
     if (text.trim() && !(await confirmDialog("Replace what you've written with Claude's draft?", { confirmLabel: "Replace" }))) return;
     setDrafting(true);
     setError("");
     try {
-      const r = await api<{ text: string; costUsd: number }>(`/stores/${storeId}/messages/threads/${thread.id}/draft`, { body: { instructions: instructions || undefined } });
+      const r = await api<{ text: string; costUsd: number }>(`/stores/${storeId}/messages/threads/${thread.id}/draft`, { body: { instructions: instructions || undefined, facts } });
       setText(r.text);
       toast.info(`Draft ready - check it before sending (${money(r.costUsd)})`);
     } catch (e: any) {
@@ -83,7 +90,7 @@ export function ReplyBox({ storeId, thread, onSent }: { storeId: string; thread:
         aria-label="Reply"
       />
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="secondary" onClick={draft} loading={drafting}>
+        <Button size="sm" variant="secondary" onClick={() => draft()} loading={drafting}>
           {!drafting && <Sparkles className="h-3.5 w-3.5 text-brand-600" />} Draft with Claude
         </Button>
         <input

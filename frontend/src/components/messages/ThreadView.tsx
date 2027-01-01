@@ -1,7 +1,7 @@
 "use client";
 import { ExternalLink, MailOpen, Mail } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR, { mutate as globalMutate } from "swr";
 import { DeadlineBadge } from "@/components/returns/DeadlineBadge";
 import { toast } from "@/components/toast";
@@ -9,6 +9,7 @@ import { Alert, Badge, Button, Spinner, cx } from "@/components/ui";
 import { api, dateTime, fetcher, money } from "@/lib/api";
 import { ebayItemUrl, type ThreadDetailResponse } from "@/lib/messages";
 import { humanize } from "@/lib/returns";
+import { Assistant } from "./Assistant";
 import { ReplyBox } from "./ReplyBox";
 
 export function ThreadView({ storeId, threadId, onChanged }: { storeId: string; threadId: string; onChanged: () => void }) {
@@ -16,6 +17,7 @@ export function ThreadView({ storeId, threadId, onChanged }: { storeId: string; 
   const { data, error, mutate } = useSWR<ThreadDetailResponse>(key, fetcher);
   const bottom = useRef<HTMLDivElement>(null);
   const markedFor = useRef("");
+  const [found, setFound] = useState({ text: "", n: 0 });
 
   async function setRead(read: boolean) {
     try {
@@ -24,6 +26,7 @@ export function ThreadView({ storeId, threadId, onChanged }: { storeId: string; 
       await mutate();
       onChanged();
       globalMutate(`/stores/${storeId}/counts`);
+      globalMutate("/service");
     } catch (e: any) {
       toast.error(e.message);
     }
@@ -115,13 +118,16 @@ export function ThreadView({ storeId, threadId, onChanged }: { storeId: string; 
         <ReplyBox
           storeId={storeId}
           thread={thread}
+          found={found}
           onSent={() => {
             mutate();
             onChanged();
             globalMutate(`/stores/${storeId}/counts`);
+            globalMutate("/service");
           }}
         />
       </div>
+      <Assistant storeId={storeId} threadId={threadId} onUse={(text) => setFound((s) => ({ text, n: s.n + 1 }))} />
     </div>
   );
 }

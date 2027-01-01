@@ -15,6 +15,8 @@ export interface DraftInput {
   returns: Record<string, unknown>[];
   /** extra instructions typed by the user, e.g. "offer 10% off" */
   instructions?: string;
+  /** an answer of the assistant, for the team only */
+  teamNotes?: string;
 }
 
 export interface DraftOptions {
@@ -45,6 +47,8 @@ Rules:
   vehicle isn't listed, say it isn't listed and suggest they send their VIN.
 - Never promise refunds, discounts or anything outside eBay; don't ask the buyer to pay or talk outside eBay.
 - Don't include email addresses, phone numbers or links.
+- "teamNotes", when given, is what our team found out about this question: base the reply on it. It is internal: never
+  mention what a part costs us, vendor names, our other stores' names, or that something was looked up.
 - If seller instructions are given, follow them as long as they don't break these rules.
 Return only the reply text.`;
 
@@ -54,7 +58,7 @@ const getClient = () => (client ??= new Anthropic()); // reads ANTHROPIC_API_KEY
 export const draftReply: DraftFn = async (input, opts) => {
   const resp: any = await getClient().messages.create({
     model: opts.model,
-    max_tokens: 1200,
+    max_tokens: 4000,
     system: DRAFT_SYSTEM_PROMPT,
     messages: [{ role: "user", content: JSON.stringify(input) }],
   } as any);

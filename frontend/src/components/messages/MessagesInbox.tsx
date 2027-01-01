@@ -8,8 +8,8 @@ import type { MessageThread, ThreadsResponse } from "@/lib/messages";
 import { InstantStatus } from "./InstantStatus";
 import { ThreadView } from "./ThreadView";
 
-export function MessagesInbox({ storeId, initialThread = null }: { storeId: string; initialThread?: string | null }) {
-  const [unread, setUnread] = useState(false);
+export function MessagesInbox({ storeId, initialThread = null, initialUnread = false }: { storeId: string; initialThread?: string | null; initialUnread?: boolean }) {
+  const [unread, setUnread] = useState(initialUnread);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -21,9 +21,10 @@ export function MessagesInbox({ storeId, initialThread = null }: { storeId: stri
   // with instant on, eBay pushes new messages to the server within seconds - check for them more often
   const { data, error, mutate } = useSWR<ThreadsResponse>(key, fetcher, { refreshInterval: instant ? 15_000 : 60_000 });
 
+  // opening a conversation marks it read, so the unread ones wait for a click
   useEffect(() => {
-    if (!selected && data?.items[0] && typeof window !== "undefined" && window.innerWidth >= 1024) setSelected(data.items[0].id);
-  }, [data, selected]);
+    if (!unread && !selected && data?.items[0] && typeof window !== "undefined" && window.innerWidth >= 1024) setSelected(data.items[0].id);
+  }, [data, selected, unread]);
 
   return (
     <div className="space-y-4">

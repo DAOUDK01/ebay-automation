@@ -252,7 +252,8 @@ function TeamNow() {
 function Stores() {
   const { data } = useSWR<{ stores: Store[] }>("/stores", fetcher, live(60_000));
   if (!data) return null;
-  if (!data.stores.length)
+  const stores = data.stores.filter((s) => s.purpose !== "service"); // those have their own page
+  if (!stores.length)
     return (
       <Empty title="No eBay store connected" icon={StoreIcon}>
         <Link href="/stores" className="text-brand-700 hover:underline">
@@ -276,7 +277,7 @@ function Stores() {
             </tr>
           </thead>
           <tbody>
-            {data.stores.map((s) => (
+            {stores.map((s) => (
               <tr key={s.id}>
                 <td className="table-td">
                   <Link href={`/stores/${s.id}`} className="font-medium text-slate-900 hover:underline">

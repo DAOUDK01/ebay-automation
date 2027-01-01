@@ -62,7 +62,8 @@ async function tokenRequest(body: Record<string, string>): Promise<TokenResponse
   return JSON.parse(text) as TokenResponse;
 }
 
-export function consentUrl(state: string): string {
+/** `login`: eBay asks who signs in, even when this browser is already signed in with another of the accounts */
+export function consentUrl(state: string, login = false): string {
   assertConfigured();
   if (!env.ebay.ruName) throw new Error("EBAY_RUNAME is not set in backend/.env");
   const p = new URLSearchParams({
@@ -71,6 +72,7 @@ export function consentUrl(state: string): string {
     response_type: "code",
     scope: USER_SCOPES.join(" "),
     state,
+    ...(login ? { prompt: "login" } : {}),
   });
   return `${env.ebay.authBase}/oauth2/authorize?${p.toString()}`;
 }

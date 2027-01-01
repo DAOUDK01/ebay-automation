@@ -7,6 +7,7 @@ import { toast } from "@/components/toast";
 import { FileUp, List, Search } from "lucide-react";
 import { Button, Card, Empty, Pagination, SkeletonTable } from "@/components/ui";
 import { api, fetcher, money, timeAgo } from "@/lib/api";
+import { useStore } from "@/components/StoreContext";
 import type { Listing, Paged } from "@/lib/types";
 
 function CostCell({ storeId, l, onSaved }: { storeId: string; l: Listing; onSaved: () => void }) {
@@ -42,7 +43,8 @@ export default function ListingsPage() {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
-  const [sort, setSort] = useState("lastProcessedAt");
+  const service = useStore().data.store.purpose === "service";
+  const [sort, setSort] = useState(service ? "title" : "lastProcessedAt");
   const [showImport, setShowImport] = useState(false);
   const [csv, setCsv] = useState("");
   const [importing, setImporting] = useState(false);
@@ -116,12 +118,12 @@ export default function ListingsPage() {
           </div>
           <select className="input w-44" aria-label="Filter listings" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))}>
             <option value="">All active</option>
-            <option value="never">Never optimized</option>
-            <option value="processed">Optimized</option>
+            {!service && <option value="never">Never optimized</option>}
+            {!service && <option value="processed">Optimized</option>}
             <option value="nocost">No cost set</option>
           </select>
           <select className="input w-44" aria-label="Sort listings" value={sort} onChange={(e) => setSort(e.target.value)}>
-            <option value="lastProcessedAt">Recently optimized</option>
+            {!service && <option value="lastProcessedAt">Recently optimized</option>}
             <option value="sold">Most sold</option>
             <option value="price">Highest price</option>
             <option value="title">Title A–Z</option>
@@ -134,7 +136,7 @@ export default function ListingsPage() {
         {!data ? (
           <SkeletonTable rows={8} cols={6} />
         ) : !data.total ? (
-          <Empty icon={List} title="No listings found">If this is a new store, click “Sync listings from eBay” on the Overview tab.</Empty>
+          <Empty icon={List} title="No listings found">{service ? "A newly connected account's listings are read within about an hour." : "If this is a new store, click “Sync listings from eBay” on the Overview tab."}</Empty>
         ) : (
           <>
             <div className="-mx-5 overflow-x-auto">
@@ -146,7 +148,7 @@ export default function ListingsPage() {
                     <th className="table-th num">Sold</th>
                     <th className="table-th num">Watchers</th>
                     <th className="table-th num">Your cost</th>
-                    <th className="table-th">Optimized</th>
+                    {!service && <th className="table-th">Optimized</th>}
                     <th className="table-th" />
                   </tr>
                 </thead>
@@ -182,7 +184,7 @@ export default function ListingsPage() {
                         <CostCell storeId={id} l={l} onSaved={() => mutate()} />
                         </div>
                       </td>
-                      <td className="table-td whitespace-nowrap text-slate-500">{timeAgo(l.lastProcessedAt)}</td>
+                      {!service && <td className="table-td whitespace-nowrap text-slate-500">{timeAgo(l.lastProcessedAt)}</td>}
                       <td className="table-td whitespace-nowrap pr-5 text-right">
                         <Link
                           href={`/stores/${id}/listings/${l.itemId}?tab=edit`}
@@ -190,9 +192,11 @@ export default function ListingsPage() {
                         >
                           Edit
                         </Link>
-                        <Button size="sm" variant="ghost" onClick={() => optimize(l.itemId)}>
-                          Optimize now
-                        </Button>
+                        {!service && (
+                          <Button size="sm" variant="ghost" onClick={() => optimize(l.itemId)}>
+                            Optimize now
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   ))}

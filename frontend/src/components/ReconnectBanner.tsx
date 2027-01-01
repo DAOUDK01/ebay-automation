@@ -14,10 +14,13 @@ export function ReconnectBanner({
   features,
   rejectedAt,
   ebayUserId,
+  service,
 }: {
   features: string[];
   rejectedAt?: string | null;
   ebayUserId?: string;
+  /** a Customer Service account: come back there afterwards */
+  service?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   if (!rejectedAt && !features.length) return null;
@@ -25,7 +28,7 @@ export function ReconnectBanner({
   async function reconnect() {
     setBusy(true);
     try {
-      const { url } = await api<{ url: string }>("/ebay/connect-url");
+      const { url } = await api<{ url: string }>(`/ebay/connect-url${service ? "?service=1" : ""}`);
       window.location.href = url;
     } catch (e: any) {
       toast.error(e.message);

@@ -4,8 +4,9 @@ import { loadStore } from "../middleware/auth";
 import { HttpError, parseBody } from "../middleware/error";
 import { Listing } from "../models/Listing";
 import { Proposal } from "../models/Proposal";
+import { Message } from "../modules/messages/model";
 import { computeManualChanges } from "../services/listingEdit";
-import { resolveSettings } from "../models/Store";
+import { resolveSettings, type StoreDocument } from "../models/Store";
 import { defaultDeps, getShippingPolicies } from "../services/pipeline";
 
 const router = Router({ mergeParams: true });
@@ -32,12 +33,19 @@ router.get("/", async (req, res) => {
   res.json({ items, total, page, pageSize });
 });
 
+/** The saved row of a listing, or a bare one when a customer wrote about it (it ended long ago, or this account's stock isn't read yet). */
+async function listingRow(storeId: StoreDocument["_id"], itemId: string) {
+  const row = await Listing.findOne({ storeId, itemId }).lean();
+  if (row) return row;
+  if (!(await Message.exists({ storeId, itemId }))) throw new HttpError(404, "Listing not found");
+  return { itemId, active: false, cost: null, lastProcessedAt: null };
+}
+
 /** Full listing, live from eBay (photos, description, specifics, full fitment) + the category's aspects for editing. */
 router.get("/:itemId/details", async (req, res) => {
   const store = await loadStore(req);
   const itemId = String(req.params.itemId);
-  const listing = await Listing.findOne({ storeId: store._id, itemId }).lean();
-  if (!listing) throw new HttpError(404, "Listing not found");
+  const listing = await listingRow(store._id, itemId);
   const deps = defaultDeps(store);
   let item;
   try {
@@ -89,7 +97,7 @@ router.put("/:itemId", async (req, res) => {
   const store = await loadStore(req);
   const itemId = String(req.params.itemId);
   const body = parseBody(manualEditSchema, req.body);
-  if (!(await Listing.exists({ storeId: store._id, itemId }))) throw new HttpError(404, "Listing not found");
+  await listingRow(store._id, itemId);
   const deps = defaultDeps(store);
   const before = await deps.trading.getItem(itemId); // fresh snapshot = what revert restores
   let changes;

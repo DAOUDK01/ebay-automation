@@ -25,6 +25,7 @@ function ListingPage() {
   const router = useRouter();
   const tab = (params.get("tab") as (typeof TABS)[number]["key"]) || "preview";
   const { data: storeData } = useStore();
+  const service = storeData.store.purpose === "service";
   const { data, error, isLoading, mutate } = useSWR<ListingDetails>(`/stores/${id}/listings/${itemId}/details`, fetcher, {
     revalidateOnFocus: false,
   });
@@ -77,14 +78,16 @@ function ListingPage() {
                 <p className="mt-0.5 text-sm text-slate-500">
                   {data.item.itemId}
                   {data.item.sku && ` · ${data.item.sku}`} · {money(data.item.price, data.item.currency)} · {data.item.categoryName}
-                  {data.listing.lastProcessedAt ? ` · optimized ${timeAgo(data.listing.lastProcessedAt)}` : " · not optimized yet"}
+                  {data.listing.lastProcessedAt ? ` · optimized ${timeAgo(data.listing.lastProcessedAt)}` : service ? "" : " · not optimized yet"}
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={optimize}>
-                <WandSparkles className="h-3.5 w-3.5" /> Optimize now
-              </Button>
+              {!service && (
+                <Button variant="secondary" size="sm" onClick={optimize}>
+                  <WandSparkles className="h-3.5 w-3.5" /> Optimize now
+                </Button>
+              )}
               <a
                 href={data.item.url || `https://www.ebay.com/itm/${itemId}`}
                 target="_blank"

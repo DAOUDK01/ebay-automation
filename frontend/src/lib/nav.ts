@@ -6,6 +6,7 @@
 import {
   BarChart3,
   Boxes,
+  Headset,
   CopyX,
   History,
   FileText,
@@ -96,9 +97,25 @@ export const STORE_NAV: NavSection[] = [
   },
 ];
 
+/** What a Customer Service account shows: no optimizer, finances or promotions, and the messages come first. */
+export const SERVICE_NAV: NavSection[] = [
+  {
+    title: "Customers",
+    items: ["messages", "orders", "returns"].map((p) => STORE_NAV.flatMap((s) => s.items).find((i) => i.path === p)!),
+  },
+  {
+    title: "Account",
+    items: [
+      { label: "Listings", icon: Package, path: "listings", description: "All active listings: open, check and edit them" },
+      { label: "Settings", icon: Settings, path: "settings" },
+    ],
+  },
+];
+
 export const GLOBAL_NAV: NavItem[] = [
   { label: "Dashboard", icon: LayoutDashboard, path: "/dashboard", description: "Your day at a glance, and your check-in" },
   { label: "All stores", icon: Store, path: "/stores" },
+  { label: "Customer Service", icon: Headset, path: "/service", description: "Every eBay account's customer messages in one place" },
   { label: "Master Inventory", icon: Warehouse, path: "/inventory", description: "Stock and fitment across all accounts and vendors" },
   { label: "Leads", icon: Inbox, path: "/leads", description: "WhatsApp part requests, read by AI and checked against our stock" },
   { label: "CRM", icon: Users, path: "/customers", memberPath: "/customers/pipeline", description: "Every lead and customer: team progress, pipeline, follow-ups and reports" },

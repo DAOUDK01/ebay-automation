@@ -107,6 +107,7 @@ function allRoutes(): string[] {
     ["quotes/routes.ts", "/quotes"],
     ["team/routes.ts", "/team"],
     ["dashboard/routes.ts", "/dashboard"],
+    ["service/routes.ts", "/service"],
     ["routes/stores.ts", "/stores"],
     ["routes/users.ts", "/users"],
     ...MODULES.filter((m) => m.router).flatMap((m) => readdirSync(path.join(src, "modules", m.key)).map((f) => [`modules/${m.key}/${f}`, `/stores/:id/${m.key}`] as [string, string])),

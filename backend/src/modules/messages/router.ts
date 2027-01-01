@@ -14,6 +14,7 @@ import { Proposal } from "../../models/Proposal";
 import { resolveSettings, type StoreDocument } from "../../models/Store";
 import { addUsage, monthSpend } from "../../models/Usage";
 import { PostOrderCase } from "../returns/model";
+import { assist, type AssistFn } from "./assist";
 import { draftReply, type DraftFn, type DraftInput } from "./draft";
 import { Message, ReplyTemplate, threadIdOf, threadKeyFromId } from "./model";
 import { enqueue } from "../../services/jobs";
@@ -23,11 +24,12 @@ import { repairBodies } from "./sync";
 import { buildMarkReadXml, buildPartnerXml, buildRtqXml } from "./trading";
 
 /** Swappable in tests (fake eBay, fake Claude). */
-export const deps: { trading: (store: StoreDocument) => Pick<TradingClient, "call" | "getItem">; draft: DraftFn; sell: (store: StoreDocument) => RestApi; app: () => RestApi } = {
+export const deps: { trading: (store: StoreDocument) => Pick<TradingClient, "call" | "getItem">; draft: DraftFn; assist: AssistFn; sell: (store: StoreDocument) => RestApi; app: () => RestApi } = {
   trading: (store) => clientsFor(store).trading,
   sell: (store) => clientsFor(store).sell,
   app: appClient,
   draft: draftReply,
+  assist,
 };
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -289,24 +291,51 @@ export async function buildDraftInput(store: StoreDocument, messages: Msg[], ins
   };
 }
 
+/** Claude settings for this store; refuses when the month's budget is used up */
+async function claudeFor(store: StoreDocument) {
+  const c = resolveSettings(store.settings).claude;
+  if ((await monthSpend(store._id)) >= c.monthlyBudgetUsd) throw new HttpError(402, `Monthly Claude budget $${c.monthlyBudgetUsd} reached - raise it in Settings`);
+  return { model: c.model, inputPricePerMtok: c.inputPricePerMtok, outputPricePerMtok: c.outputPricePerMtok };
+}
+
 router.post("/threads/:id/draft", async (req, res) => {
   const store = await loadStore(req);
-  const { instructions } = parseBody(z.object({ instructions: z.string().max(500).optional() }), req.body ?? {});
+  const { instructions, facts } = parseBody(z.object({ instructions: z.string().max(500).optional(), facts: z.string().max(8000).optional() }), req.body ?? {});
   const { messages } = await threadMessages(store, String(req.params.id));
-  const s = resolveSettings(store.settings);
-  if ((await monthSpend(store._id)) >= s.claude.monthlyBudgetUsd) {
-    throw new HttpError(402, `Monthly Claude budget $${s.claude.monthlyBudgetUsd} reached - raise it in Settings`);
-  }
+  const opts = await claudeFor(store);
   const input = await buildDraftInput(store, messages, instructions);
+  if (facts?.trim()) input.teamNotes = facts.trim();
   let r;
   try {
-    r = await deps.draft(input, { model: s.claude.model, inputPricePerMtok: s.claude.inputPricePerMtok, outputPricePerMtok: s.claude.outputPricePerMtok });
+    r = await deps.draft(input, opts);
   } catch (e: any) {
     if (e?.costUsd) await addUsage(store._id, e.costUsd, 0, 0);
     throw new HttpError(502, `Claude couldn't draft a reply: ${e?.message ?? e}`);
   }
   await addUsage(store._id, r.costUsd, r.inputTokens, r.outputTokens);
   res.json({ text: r.text.slice(0, 2000), costUsd: r.costUsd });
+});
+
+const assistSchema = z.object({
+  question: z.string().trim().min(2, "Write a question").max(1000),
+  history: z.array(z.object({ from: z.enum(["team", "assistant"]), text: z.string().max(8000) })).max(12).default([]),
+});
+
+/** A question of the team about this conversation: fitment, stock in all stores, a summary. Sends nothing. */
+router.post("/threads/:id/assist", async (req, res) => {
+  const store = await loadStore(req);
+  const { question, history } = parseBody(assistSchema, req.body);
+  const { messages } = await threadMessages(store, String(req.params.id));
+  const opts = await claudeFor(store);
+  const chat = await buildDraftInput(store, messages);
+  try {
+    const r = await deps.assist({ chat, history, question, userId: req.userId! }, opts);
+    await addUsage(store._id, r.costUsd, r.inputTokens, r.outputTokens);
+    res.json({ text: r.text, costUsd: r.costUsd });
+  } catch (e: any) {
+    if (e?.costUsd) await addUsage(store._id, e.costUsd, e.inputTokens ?? 0, e.outputTokens ?? 0);
+    throw new HttpError(422, `The assistant couldn't answer: ${e?.message ?? e}`);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------

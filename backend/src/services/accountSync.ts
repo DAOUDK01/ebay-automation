@@ -6,6 +6,7 @@ import { logger } from "../lib/logger";
 import type { StoreDocument } from "../models/Store";
 import { SyncState } from "../models/SyncState";
 import { MODULES } from "../modules";
+import { MessageNotify } from "../modules/messages/notifications";
 import type { AccountModule, Counts, ModuleKey } from "../modules/types";
 
 /** A whole account sync starts no module after this long: the worker runs one job at a time, so it must not hold the queue. */
@@ -20,10 +21,25 @@ const MAX_BACKOFF_MIN = 240;
 /** Any other failure of a module with a minimum interval: retry after 15 min, 30, 60... (at most its interval). */
 const FAILED_RETRY_MIN = 15;
 
+/**
+ * What a Customer Service account syncs, and how many minutes apart at least (0 = every account sync). eBay counts the
+ * calls of all accounts together, about 5,000 a day, so these leave out everything replies and part checks don't need.
+ */
+const SERVICE_EVERY_MIN: Partial<Record<ModuleKey, number>> = { orders: 0, returns: 60, messages: 30, inventory: 24 * 60, catalog: 0 };
+/** new-message alerts are on: eBay says when there is something to read */
+const SERVICE_MESSAGES_WITH_ALERTS_MIN = 60;
+
+async function serviceEvery(store: StoreDocument, key: ModuleKey) {
+  if (store.purpose !== "service") return 0;
+  if (key === "messages" && (await MessageNotify.exists({ storeId: store._id, pushEnabledAt: { $ne: null }, pushError: "" }))) return SERVICE_MESSAGES_WITH_ALERTS_MIN;
+  return SERVICE_EVERY_MIN[key] ?? 0;
+}
+
 /** Modules that have a sync and can run for this account (built, and scopes granted). */
 export function syncableModules(store: StoreDocument, only?: ModuleKey[], modules: AccountModule[] = MODULES) {
   const missing = new Set(missingScopes(store.auth?.scopes));
-  return modules.filter((m) => m.ready && m.sync && (!only?.length || only.includes(m.key))).map((m) => ({
+  const wanted = (m: AccountModule) => store.purpose !== "service" || m.key in SERVICE_EVERY_MIN;
+  return modules.filter((m) => m.ready && m.sync && wanted(m) && (!only?.length || only.includes(m.key))).map((m) => ({
     module: m,
     missing: (m.scopes ?? []).filter((s) => missing.has(s)),
   }));
@@ -40,6 +56,8 @@ export interface ModuleRun {
 export interface AccountSyncOptions {
   /** a manual refresh: run modules even when they are backing off or not due yet */
   force?: boolean;
+  /** eBay said there is something new: run now, but still wait out a back-off */
+  alert?: boolean;
   /** asked every few seconds; true = the job was cancelled: stop at once */
   shouldStop?: () => Promise<boolean>;
   /** tests use short limits */
@@ -87,12 +105,13 @@ export function guardClients<T extends object>(clients: T, check: () => void): T
 }
 
 /** Why a module doesn't run now ("" = it runs). */
-function notDue(m: AccountModule, state: { backoffUntil?: Date | null; nextAt?: Date | null; lastSuccessAt?: Date | null; error?: string } | null, now: Date) {
+function notDue(m: AccountModule, state: { backoffUntil?: Date | null; nextAt?: Date | null; lastSuccessAt?: Date | null; error?: string } | null, now: Date, everyMin = m.minIntervalMin ?? 0, alert = false) {
   if (state?.backoffUntil && state.backoffUntil > now) return `waiting until ${utc(state.backoffUntil)}${state.error ? ` - ${state.error}` : ""}`;
+  if (alert) return "";
   if (state?.nextAt) return state.nextAt > now ? `not due - next after ${state.nextAt.toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
-  if (m.minIntervalMin && state?.lastSuccessAt) {
-    const next = new Date(state.lastSuccessAt.getTime() + m.minIntervalMin * 60_000);
-    if (next > now) return `not due - refreshed at ${utc(state.lastSuccessAt)}, next after ${utc(next)} (every ${span(m.minIntervalMin * 60_000)})`;
+  if (everyMin && state?.lastSuccessAt) {
+    const next = new Date(state.lastSuccessAt.getTime() + everyMin * 60_000);
+    if (next > now) return `not due - refreshed at ${utc(state.lastSuccessAt)}, next after ${utc(next)} (every ${span(everyMin * 60_000)})`;
   }
   return "";
 }
@@ -190,7 +209,7 @@ export async function runAccountSync(
         runs.push({ module: m.key, ok: false, summary: msg });
         continue;
       }
-      const wait = opts.force ? "" : notDue(m, state, now);
+      const wait = opts.force ? "" : notDue(m, state, now, Math.max(m.minIntervalMin ?? 0, await serviceEvery(store, m.key)), opts.alert);
       if (wait) {
         // SyncState untouched: "last synced" and its summary stay true
         runs.push({ module: m.key, ok: !state?.backoffUntil || state.backoffUntil <= now, skipped: true, summary: wait });

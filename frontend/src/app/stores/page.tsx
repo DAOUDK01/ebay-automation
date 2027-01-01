@@ -39,6 +39,8 @@ function StoresInner() {
   const params = useSearchParams();
   const router = useRouter();
   const { data, isLoading, mutate } = useSWR<{ stores: Store[] }>("/stores", fetcher, { refreshInterval: 15000 });
+  const stores = data?.stores.filter((s) => s.purpose !== "service") ?? [];
+  const serviceOnly = (data?.stores.length ?? 0) - stores.length;
   const [connecting, setConnecting] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
   const [pasted, setPasted] = useState("");
@@ -113,6 +115,15 @@ function StoresInner() {
         }
       />
 
+      {serviceOnly > 0 && (
+        <p className="text-sm text-slate-500">
+          {serviceOnly} more {serviceOnly === 1 ? "account is" : "accounts are"} connected only for customer messages, under{" "}
+          <Link href="/service" className="font-medium text-brand-700 hover:underline">
+            Customer Service
+          </Link>
+          .
+        </p>
+      )}
       {ebayError && <Alert>eBay connection failed: {ebayError}</Alert>}
 
       {showPaste && (
@@ -145,7 +156,7 @@ function StoresInner() {
             </div>
           ))}
         </div>
-      ) : !data?.stores.length ? (
+      ) : !stores.length ? (
         <Empty
           icon={StoreIcon}
           title="No eBay accounts connected yet"
@@ -159,7 +170,7 @@ function StoresInner() {
         </Empty>
       ) : (
         <>
-        {data.stores.length > 1 && (
+        {stores.length > 1 && (
           <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-100 px-5 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               All accounts
@@ -168,14 +179,14 @@ function StoresInner() {
               {KPIS.map((k) => (
                 <div key={k.key} className="px-5 py-3.5">
                   <div className="text-xs font-medium capitalize text-slate-500">{k.label}</div>
-                  <div className="mt-0.5 text-xl font-semibold tabular-nums tracking-tight text-slate-900">{kpiValue(totals(data.stores), k)}</div>
+                  <div className="mt-0.5 text-xl font-semibold tabular-nums tracking-tight text-slate-900">{kpiValue(totals(stores), k)}</div>
                 </div>
               ))}
             </div>
           </div>
         )}
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {data.stores.map((s) => (
+          {stores.map((s) => (
             <Link
               key={s.id}
               href={`/stores/${s.id}`}

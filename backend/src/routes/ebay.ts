@@ -24,7 +24,7 @@ const router = Router();
 export const notificationDeps = {
   syncNow: makeTrigger(async (storeId) => {
     const store = (await Store.findById(storeId)) as StoreDocument | null;
-    if (store) await runAccountSync(store, ["messages"]);
+    if (store) await runAccountSync(store, ["messages"], undefined, undefined, { alert: true });
   }),
   publicKey: undefined as ((kid: string) => Promise<PublicKey>) | undefined,
 };
@@ -102,10 +102,17 @@ router.post("/message-events", async (req, res) => {
   }
 });
 
-async function connectStore(userId: string, code: string) {
+/** Claude spend a month for an account that only needs replies and questions answered */
+const SERVICE_BUDGET_USD = 20;
+
+/** `service`: connected from Customer Service. An account that is already connected stays what it is, and is shown there too. */
+async function connectStore(userId: string, code: string, service = false) {
   const tokens = await exchangeCode(code);
   const ebayUserId = await new TradingClient(async () => tokens.accessToken, 0).getUserId();
   if (!ebayUserId) throw new Error("Could not read the eBay username for this account");
+  const settings = { ...structuredClone(DEFAULT_SETTINGS), excludeSeller: ebayUserId };
+  if (service) settings.claude.monthlyBudgetUsd = SERVICE_BUDGET_USD;
+  const isNew = !(await Store.exists({ userId, ebayUserId }));
   const store = await Store.findOneAndUpdate(
     { userId, ebayUserId },
     {
@@ -113,11 +120,15 @@ async function connectStore(userId: string, code: string) {
         "auth.refreshTokenEnc": encrypt(tokens.refreshToken),
         "auth.refreshTokenExpiresAt": tokens.refreshExpiresAt,
         "auth.scopes": USER_SCOPES,
+        ...(service ? { inService: true } : {}),
+        // the worker takes over after the first read below
+        ...(service && isNew ? { accountSyncAt: new Date() } : {}),
       },
       $unset: { "auth.rejectedAt": "", "auth.rejectedError": "" },
       $setOnInsert: {
         name: ebayUserId,
-        settings: { ...structuredClone(DEFAULT_SETTINGS), excludeSeller: ebayUserId },
+        purpose: service ? "service" : "full",
+        settings,
         runner: { enabled: false, lastError: "" },
       },
     },
@@ -130,14 +141,18 @@ async function connectStore(userId: string, code: string) {
   // instant messages: subscribe in the background (never blocks or fails the connection)
   void subscribe(store!._id, new TradingClient(async () => tokens.accessToken, store!.siteId));
   void subscribePush(store!._id, new SellClient(async () => tokens.accessToken)).catch((e) => logger.warn("instant messages: setup after connecting failed", e));
+  // its messages and orders right away: the worker may be busy reading another account's listings
+  if (service && isNew) {
+    void runAccountSync(store as unknown as StoreDocument, ["messages", "orders"]).catch((e) => logger.warn(`first read of ${ebayUserId} failed: ${e?.message ?? e}`));
+  }
   return store!;
 }
 
-/** The user who started this connection, or null when the link is expired or not ours. */
-function stateUser(state: string): string | null {
+/** The user who started this connection and where, or null when the link is expired or not ours. */
+function stateUser(state: string): { uid: string; service: boolean } | null {
   try {
-    const { uid } = jwt.verify(state, env.jwtSecret) as { uid?: unknown };
-    return typeof uid === "string" && uid ? uid : null;
+    const { uid, service } = jwt.verify(state, env.jwtSecret) as { uid?: unknown; service?: unknown };
+    return typeof uid === "string" && uid ? { uid, service: service === true } : null;
   } catch {
     return null;
   }
@@ -147,30 +162,32 @@ const LINK_EXPIRED = "Connection link expired - please try again";
 /** Without this check, a seller who opens someone else's link would connect their eBay account to that person's login. */
 const OTHER_USER = "This connection was started by a different user. Sign in and click Connect eBay account yourself.";
 
-/** Step 1: frontend asks for the eBay consent URL and redirects the browser there. */
+/** Step 1: frontend asks for the eBay consent URL and redirects the browser there. ?service=1 = for Customer Service. */
 router.get("/connect-url", requireAuth, (req, res) => {
-  const state = jwt.sign({ uid: req.userId }, env.jwtSecret, { expiresIn: "20m" });
-  res.json({ url: consentUrl(state) });
+  const service = req.query.service === "1";
+  const state = jwt.sign({ uid: req.userId, ...(service ? { service } : {}) }, env.jwtSecret, { expiresIn: "20m" });
+  res.json({ url: consentUrl(state, service) });
 });
 
 /** Step 2 (automatic): eBay redirects here (set as the RuName "Auth accepted URL"). */
 router.get("/callback", async (req, res) => {
-  const fail = (msg: string) => res.redirect(`${env.frontendUrl}/stores?ebayError=${encodeURIComponent(msg)}`);
   const code = String(req.query.code ?? "");
   const state = String(req.query.state ?? "");
+  const from = stateUser(state);
+  const page = `${env.frontendUrl}/${from?.service ? "service" : "stores"}`;
+  const fail = (msg: string) => res.redirect(`${page}?ebayError=${encodeURIComponent(msg)}`);
   if (!code) return fail("eBay did not return an authorization code (consent declined?)");
-  const uid = stateUser(state);
-  if (!uid) return fail(LINK_EXPIRED);
+  if (!from) return fail(LINK_EXPIRED);
   const signedIn = await sessionUser(req);
   if (!signedIn) {
     // eBay may send the browser straight to the API's own address, where the website's cookie isn't sent:
     // the website finishes through /exchange, which checks who is signed in
-    return res.redirect(`${env.frontendUrl}/stores?${new URLSearchParams({ ebayCode: code, ebayState: state })}`);
+    return res.redirect(`${page}?${new URLSearchParams({ ebayCode: code, ebayState: state })}`);
   }
-  if (businessOf(signedIn) !== uid || !isAdmin(signedIn)) return fail(OTHER_USER);
+  if (businessOf(signedIn) !== from.uid || !isAdmin(signedIn)) return fail(OTHER_USER);
   try {
-    const store = await connectStore(uid, code);
-    res.redirect(`${env.frontendUrl}/stores/${store._id}?connected=1`);
+    const store = await connectStore(from.uid, code, from.service);
+    res.redirect(from.service ? `${page}?connected=${encodeURIComponent(store.name)}` : `${page}/${store._id}?connected=1`);
   } catch (e: any) {
     logger.error("eBay connect failed", e);
     fail(e?.message ?? "eBay connection failed");
@@ -199,12 +216,12 @@ router.post("/exchange", requireAuth, async (req, res) => {
     }
     code = decodeURIComponent(code);
   }
+  const from = state === null ? null : stateUser(state);
   if (state !== null) {
-    const uid = stateUser(state);
-    if (!uid) throw new HttpError(400, LINK_EXPIRED);
-    if (uid !== req.userId) throw new HttpError(403, OTHER_USER);
+    if (!from) throw new HttpError(400, LINK_EXPIRED);
+    if (from.uid !== req.userId) throw new HttpError(403, OTHER_USER);
   }
-  const store = await connectStore(req.userId!, code);
+  const store = await connectStore(req.userId!, code, from?.service);
   res.json({ store: { id: String(store._id), name: store.name, ebayUserId: store.ebayUserId } });
 });
 

@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { api, fetcher } from "@/lib/api";
-import { globalNav, HOME, STORE_NAV, isActive, storeHref, type NavItem } from "@/lib/nav";
+import { globalNav, HOME, SERVICE_NAV, STORE_NAV, isActive, storeHref, type NavItem } from "@/lib/nav";
+import { live } from "@/lib/live";
 import type { Counts, ModuleInfo, Store, User } from "@/lib/types";
 import { cx } from "./ui";
 
@@ -25,6 +26,12 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
   // which account modules are built (backend src/modules) and the badge numbers for this store
   const { data: mods } = useSWR<{ modules: ModuleInfo[] }>(admin ? "/modules" : null, fetcher, { revalidateOnFocus: false });
   const { data: cnt } = useSWR<{ counts: Counts }>(storeId ? `/stores/${storeId}/counts` : null, fetcher, { refreshInterval: 60_000 });
+  // the store layout keeps this one fresh
+  const { data: here } = useSWR<{ store: Store }>(storeId ? `/stores/${storeId}` : null, fetcher, { revalidateIfStale: false, revalidateOnFocus: false });
+  const service = here?.store.purpose === "service";
+  // unread customer messages of all Customer Service accounts
+  const { data: svc } = useSWR<{ unread: number }>(admin ? "/service" : null, fetcher, live(60_000));
+  const globalBadge = (item: NavItem) => (item.path === "/service" && svc?.unread ? svc.unread : undefined);
   const ready = new Set((mods?.modules ?? []).filter((m) => m.ready).map((m) => m.key));
   const resolve = (item: NavItem): { item: NavItem; badge?: number } => {
     const soon = item.soon || (item.module ? !ready.has(item.module) : false);
@@ -76,13 +83,13 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
             <ul className="mb-5 space-y-0.5 px-3">
               {nav.filter((n) => n.item.path !== "/stores").map(({ item, href }) => (
                 <li key={item.label}>
-                  <NavLink item={item} href={href} active={pathname.startsWith(item.path)} mini={mini} />
+                  <NavLink item={item} href={href} active={pathname.startsWith(item.path) || (service && item.path === "/service")} mini={mini} badge={globalBadge(item)} />
                 </li>
               ))}
             </ul>
           )}
           {storeId ? (
-            STORE_NAV.map((section) => (
+            (service ? SERVICE_NAV : STORE_NAV).map((section) => (
               <div key={section.title} className="mb-5">
                 {!mini && (
                   <div className="px-6 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-slate-500">{section.title}</div>
@@ -104,7 +111,7 @@ export function Sidebar({ user, storeId, collapsed, onToggleCollapsed, mobileOpe
             <ul className="space-y-0.5 px-3">
               {nav.map(({ item, href }) => (
                 <li key={item.label}>
-                  <NavLink item={item} href={href} active={pathname === item.path || pathname.startsWith(`${item.path}/`)} mini={mini} />
+                  <NavLink item={item} href={href} active={pathname === item.path || pathname.startsWith(`${item.path}/`)} mini={mini} badge={globalBadge(item)} />
                 </li>
               ))}
             </ul>
@@ -208,6 +215,8 @@ function StoreSwitcher({ storeId, mini }: { storeId?: string; mini: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const current = data?.stores.find((s) => s.id === storeId);
+  // accounts that are only for Customer Service are opened from there
+  const stores = data?.stores.filter((s) => s.purpose !== "service");
 
   useEffect(() => {
     const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
@@ -240,7 +249,7 @@ function StoreSwitcher({ storeId, mini }: { storeId?: string; mini: boolean }) {
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium text-white">{current?.name ?? "Select a store"}</span>
               <span className="block truncate text-xs text-slate-400">
-                {current ? `${current.ebayUserId} · ${current.marketplaceId}` : `${data?.stores.length ?? 0} connected`}
+                {current ? `${current.ebayUserId} · ${current.marketplaceId}` : `${stores?.length ?? 0} connected`}
               </span>
             </span>
             <ChevronsUpDown className="h-4 w-4 shrink-0 text-slate-500" />
@@ -256,7 +265,7 @@ function StoreSwitcher({ storeId, mini }: { storeId?: string; mini: boolean }) {
           )}
         >
           <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">eBay stores</div>
-          {data?.stores.map((s) => (
+          {stores?.map((s) => (
             <Link
               key={s.id}
               href={`/stores/${s.id}`}
@@ -270,7 +279,7 @@ function StoreSwitcher({ storeId, mini }: { storeId?: string; mini: boolean }) {
               {s.id === storeId && <Check className="h-4 w-4 text-brand-500" />}
             </Link>
           ))}
-          {!data?.stores.length && <div className="px-3 py-2 text-sm text-slate-400">No stores connected yet</div>}
+          {!stores?.length && <div className="px-3 py-2 text-sm text-slate-400">No stores connected yet</div>}
           <div className="my-1 border-t border-slate-700" />
           <Link href="/stores" onClick={() => setOpen(false)} className="flex items-center gap-2 px-3 py-2 text-sm text-slate-200 hover:bg-white/5">
             <StoreIcon className="h-4 w-4" /> All stores

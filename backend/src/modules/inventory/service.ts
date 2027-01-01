@@ -3,6 +3,7 @@ import type { Types } from "mongoose";
 import type { StoreDocument } from "../../models/Store";
 import type { Counts, SyncContext, SyncResult } from "../types";
 import { SELLING_CAP } from "../../lib/ebay/sellerList";
+import { Listing } from "../../models/Listing";
 import { ListingRead } from "../../models/ListingRead";
 import { finishRead, readNextPart } from "../../services/listingRead";
 import { mergeLists, sellingList } from "./ebay";
@@ -71,6 +72,7 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
       })),
     );
   }
+  if (store.purpose === "service") await saveAsListings(store._id, rows, now);
   // was active here but eBay no longer lists it as active (ended elsewhere, or older than the 60-day lists)
   const gone = activeKnown
     ? await InventoryItem.updateMany(
@@ -82,6 +84,7 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
         { $set: { status: "ended", quantityAvailable: 0 } },
       )
     : null;
+  if (activeKnown && store.purpose === "service") await Listing.updateMany({ storeId: store._id, active: true, lastSyncedAt: { $lt: now } }, { $set: { active: false } });
   const read = active.rows.length;
   if (collapse) {
     throw new Error(
@@ -106,6 +109,25 @@ export async function syncInventory(ctx: SyncContext): Promise<SyncResult> {
       (activeKnown ? "" : ` (${active.missing} listings changed while reading - ended ones are checked next time)`) +
       ` · ${calls} eBay calls`,
   };
+}
+
+/** A Customer Service account has no optimizer sync: its listing pages are filled from this read, without more eBay calls. */
+async function saveAsListings(storeId: Types.ObjectId, rows: ReturnType<typeof mergeLists>, now: Date) {
+  if (!rows.length) return;
+  await Listing.bulkWrite(
+    rows.map((r) => ({
+      updateOne: {
+        filter: { storeId, itemId: r.itemId },
+        update: {
+          $set: {
+            title: r.title, sku: r.sku, price: r.price, quantitySold: r.quantitySold, watchCount: r.watchers,
+            listingType: r.listingType, imageUrl: r.imageUrl, active: r.status === "active", lastSyncedAt: now,
+          },
+        },
+        upsert: true,
+      },
+    })),
+  );
 }
 
 /**

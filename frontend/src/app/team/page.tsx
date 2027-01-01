@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Moon, Sun, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
-import { Led, looksOf, ORDER, PlaceText } from "@/components/team/bits";
+import { Led, looksOf, ORDER, PlaceText, quietMin } from "@/components/team/bits";
 import { Alert, Button, Card, cx, Loading, Stat } from "@/components/ui";
 import { fetcher, timeAgo } from "@/lib/api";
 import { live } from "@/lib/live";
@@ -24,8 +24,12 @@ export default function TeamPage() {
   const go = (d: string) => setDay(d >= data.today ? "" : d);
   const shift = data.shifts.find((s) => s.key === shown?.shift);
   const person = shift?.people.find((p) => p.id === shown?.id);
-  const idle = all.filter((p) => p.wati?.state === "idle").length;
   const w = data.wati;
+  // checked in, and nothing done in WATI for a while: those whose customers wait come first
+  const quiet = (day || !w?.connected ? [] : data.shifts.flatMap((s) => s.people.map((p) => ({ p, shift: s.key }))))
+    .filter(({ p }) => p.status === "active" && p.wati && quietMin(p) >= data.idleAfterMin)
+    .sort((a, b) => Number(b.p.wati!.unread > 0) - Number(a.p.wati!.unread > 0) || quietMin(b.p) - quietMin(a.p));
+  const idle = quiet.filter(({ p }) => p.wati!.unread > 0).length;
 
   return (
     <div className="space-y-6">
@@ -45,14 +49,15 @@ export default function TeamPage() {
         </div>
       </div>
       {error && <Alert kind="warning">Couldn&apos;t refresh: {error.message}</Alert>}
+      {!day && w?.connected && count("active") > 0 && <NotActive people={quiet} after={data.idleAfterMin} onShow={(id, shift) => setShown({ id, shift })} />}
       {!day && (
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
           <Stat label="Checked in" value={count("active")} tone="green" hint={[`${count("out")} checked out`, count("no_checkout") && `${count("no_checkout")} didn't check out`].filter(Boolean).join(" · ")} />
           <Stat
             label="Not active in WATI"
-            value={w?.connected ? idle : "—"}
+            value={w?.connected ? quiet.length : "—"}
             tone={idle ? "yellow" : "default"}
-            hint={w?.connected ? `Checked in, customers wait, nothing done for ${data.idleAfterMin} min` : "WATI isn't reporting replies"}
+            hint={!w?.connected ? "WATI isn't reporting replies" : quiet.length ? `${idle} with customers waiting` : `Checked in, nothing done for ${data.idleAfterMin} min`}
           />
           <Stat label="Not checked in" value={count("late", "missed", "due")} tone={count("late", "missed") ? "red" : "default"} hint="Their shift has started" />
           <Stat label="Came late" value={all.filter((p) => p.lateMin > 0).length} hint={`More than ${data.lateAfterMin} minutes after the start`} />
@@ -91,6 +96,47 @@ export default function TeamPage() {
       )}
       {shift && person && <Details p={person} s={shift} live={!day} onClose={() => setShown(null)} />}
     </div>
+  );
+}
+
+/** who is checked in but did nothing in WATI for a while, without opening any card */
+function NotActive({ people, after, onShow }: { people: { p: Row; shift: string }[]; after: number; onShow: (id: string, shift: string) => void }) {
+  if (!people.length)
+    return <p className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600 shadow-sm">Everybody who is checked in was active in WATI in the last {after} minutes.</p>;
+  return (
+    <Card title="Not active now" subtitle={`Checked in, but nothing done in WATI for ${after} minutes or more`} bodyClassName="p-0">
+      <ul className="divide-y divide-slate-100">
+        {people.map(({ p, shift }) => {
+          const w = p.wati!;
+          return (
+            <li key={`${p.id} ${shift}`}>
+              <button type="button" onClick={() => onShow(p.id, shift)} className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-left text-sm hover:bg-slate-50">
+                <span className="flex min-w-0 flex-1 basis-40 items-center gap-3">
+                  <Led status={p.status} looks={looksOf(p)} />
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold text-slate-900">{p.name}</span>
+                    <span className="block text-xs text-slate-500">{SHIFT_LABEL[shift as Shift["key"]]}</span>
+                  </span>
+                </span>
+                <span className="w-40 shrink-0">
+                  <span className="block font-medium tabular-nums text-slate-900">{duration(quietMin(p))}</span>
+                  <span className="block text-xs text-slate-500">{w.lastAt ? `Last in WATI ${timeAgo(w.lastAt)}` : "Not seen in WATI yet"}</span>
+                </span>
+                <span className="w-44 shrink-0">
+                  <span className={cx("block font-medium tabular-nums", w.unread ? "text-amber-700" : "text-slate-600")}>
+                    {w.unread ? `${w.unread} not answered` : "Nobody waiting"}
+                  </span>
+                  <span className="block text-xs text-slate-500">
+                    {w.unread > 0 && `From ${w.waiting} ${w.waiting === 1 ? "customer" : "customers"}`}
+                    {w.promisedDue > 0 && `${w.unread ? " · " : ""}${w.promisedDue} overdue ${w.promisedDue === 1 ? "promise" : "promises"}`}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
   );
 }
 

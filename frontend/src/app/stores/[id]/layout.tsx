@@ -1,8 +1,8 @@
 "use client";
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { useParams, usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useParams, usePathname, useRouter } from "next/navigation";
+import { useEffect, type ReactNode } from "react";
 import useSWR from "swr";
 import { AppShell } from "@/components/AppShell";
 import { ReconnectBanner } from "@/components/ReconnectBanner";
@@ -15,6 +15,13 @@ export default function StoreLayout({ children }: { children: ReactNode }) {
   const { id } = useParams<{ id: string }>();
   const pathname = usePathname();
   const { data, error, mutate } = useSWR<StoreDetail>(`/stores/${id}`, fetcher, { refreshInterval: 5000 });
+  const service = data?.store.purpose === "service";
+  const router = useRouter();
+  // the store dashboard is about the optimizer: a Customer Service account starts with its messages
+  const toMessages = service && pathname === `/stores/${id}`;
+  useEffect(() => {
+    if (toMessages) router.replace(`/stores/${id}/messages`);
+  }, [toMessages, router, id]);
   const page = findNavItem(pathname, id);
   const PageIcon = page?.icon;
   // nested pages (a single listing, a single batch) render their own header
@@ -22,6 +29,14 @@ export default function StoreLayout({ children }: { children: ReactNode }) {
 
   const header = (
     <nav className="flex min-w-0 items-center gap-1.5 text-sm">
+      {service && (
+        <>
+          <Link href="/service" className="hidden shrink-0 rounded font-medium text-slate-500 transition-colors hover:text-slate-900 sm:inline">
+            Customer Service
+          </Link>
+          <ChevronRight className="hidden h-4 w-4 shrink-0 text-slate-300 sm:inline" />
+        </>
+      )}
       <Link href={`/stores/${id}`} className="truncate rounded font-medium text-slate-500 transition-colors hover:text-slate-900">
         {data?.store.name ?? "Store"}
       </Link>
@@ -34,7 +49,7 @@ export default function StoreLayout({ children }: { children: ReactNode }) {
     </nav>
   );
 
-  const actions = data && (
+  const actions = data && !service && (
     <div className="hidden items-center gap-2 sm:flex">
       {data.store.runner.enabled ? (
         <Badge color="green">
@@ -52,7 +67,7 @@ export default function StoreLayout({ children }: { children: ReactNode }) {
     <AppShell header={header} actions={actions}>
       {error ? (
         <Alert>{error.message}</Alert>
-      ) : !data ? (
+      ) : !data || toMessages ? (
         <div aria-busy>
           <div className="mb-6 flex items-start gap-3">
             <Skeleton className="h-10 w-10 rounded-xl" />
@@ -70,6 +85,7 @@ export default function StoreLayout({ children }: { children: ReactNode }) {
             features={data.store.missingFeatures ?? []}
             rejectedAt={data.store.connectionRejectedAt}
             ebayUserId={data.store.ebayUserId}
+            service={service}
           />
           {page && isSectionRoot && (
             <PageHeader

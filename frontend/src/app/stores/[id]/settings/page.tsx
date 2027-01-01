@@ -100,6 +100,7 @@ export default function SettingsPage() {
   const { data, mutate } = useStore();
   const router = useRouter();
   const store = data.store;
+  const service = store.purpose === "service";
   const [s, setS] = useState<StoreSettings>(store.settings);
   const [name, setName] = useState(store.name);
   const [saving, setSaving] = useState(false);
@@ -169,7 +170,7 @@ export default function SettingsPage() {
     try {
       await api(`/stores/${store.id}`, { method: "DELETE" });
       toast.success("Store disconnected");
-      router.replace("/stores");
+      router.replace(service ? "/service" : "/stores");
     } catch (e: any) {
       toast.error(e.message);
     }
@@ -182,7 +183,7 @@ export default function SettingsPage() {
           <Field label="Store name">
             <input className="input" value={name} onChange={(e) => (setName(e.target.value), setDirty(true))} />
           </Field>
-          <Field
+          {!service && <Field
             label="Mode"
             hint={s.mode === "auto" ? "Changes go live at the end of every batch. To stop: pause the runner, or switch back to Review and save." : "Every batch waits for your approval."}
           >
@@ -190,10 +191,10 @@ export default function SettingsPage() {
               <option value="review">Review (approve before pushing)</option>
               <option value="auto">Auto (push automatically)</option>
             </select>
-          </Field>
-          <Field label="Your eBay username (excluded from competitors)">
+          </Field>}
+          {!service && <Field label="Your eBay username (excluded from competitors)">
             <input className="input" value={s.excludeSeller} onChange={(e) => up("excludeSeller", e.target.value)} />
-          </Field>
+          </Field>}
         </div>
         {s.mode === "auto" && (
           <div className="mt-4">
@@ -202,7 +203,7 @@ export default function SettingsPage() {
         )}
       </Card>
 
-      <Card title="Schedule & pacing" icon={CalendarClock}>
+      {!service && <Card title="Schedule & pacing" icon={CalendarClock}>
         <div className="grid gap-4 md:grid-cols-4">
           <Field label="Listings per batch">
             <Num value={s.batchSize} min={1} onChange={(v) => up("batchSize", v)} />
@@ -244,7 +245,7 @@ export default function SettingsPage() {
             />
           </Field>
         </div>
-      </Card>
+      </Card>}
 
       <Card title="Claude" icon={Sparkles}>
         <div className="grid gap-4 md:grid-cols-4">
@@ -276,7 +277,7 @@ export default function SettingsPage() {
               <option value="high">High</option>
             </select>
           </Field>
-          <Field label="Monthly budget (USD)" hint="The runner pauses when reached.">
+          <Field label="Monthly budget (USD)" hint={service ? "Drafts and the AI assistant stop when reached." : "The runner pauses when reached."}>
             <Num value={s.claude.monthlyBudgetUsd} step={5} onChange={(v) => up("claude.monthlyBudgetUsd", v)} />
           </Field>
           <Field label="Price per 1M tokens (in / out)">
@@ -288,7 +289,7 @@ export default function SettingsPage() {
         </div>
       </Card>
 
-      <Card title="What the optimizer may change" icon={SlidersHorizontal}>
+      {!service && <><Card title="What the optimizer may change" icon={SlidersHorizontal}>
         <div className="space-y-6">
           <div>
             <Toggle checked={s.modules.title.enabled} onChange={(v) => up("modules.title.enabled", v)} label={<b>Titles</b>} />
@@ -484,6 +485,8 @@ export default function SettingsPage() {
         />
       )}
 
+      </>}
+
       <AccountSyncCard
         storeId={store.id}
         value={s.accountSync ?? { enabled: true, everyMin: 15 }}
@@ -491,7 +494,7 @@ export default function SettingsPage() {
       />
 
       <Card title="Danger zone" icon={AlertTriangle} className="border-rose-200">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 sm:flex-nowrap">
+        {!service && <div className="mb-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 sm:flex-nowrap">
           <p className="text-sm text-slate-600">
             <b>Start over:</b> delete all synced listings, batches, suggestions and history for this store. The eBay connection and these
             settings stay, and the runner is paused. Nothing on eBay changes. Run a sync afterwards to start fresh.
@@ -499,7 +502,7 @@ export default function SettingsPage() {
           <Button variant="danger" loading={resetting} onClick={resetData}>
             Clear synced data
           </Button>
-        </div>
+        </div>}
         <div className="flex flex-wrap items-center justify-between gap-4 sm:flex-nowrap">
           <p className="text-sm text-slate-600">Remove this eBay account and all of its data from the app. Your eBay listings are not affected.</p>
           <Button variant="danger" onClick={disconnect}>

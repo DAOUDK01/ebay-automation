@@ -48,6 +48,7 @@ function publicStore(store: StoreDocument) {
     name: store.name,
     ebayUserId: store.ebayUserId,
     marketplaceId: store.marketplaceId,
+    purpose: store.purpose ?? "full",
     settings: resolveSettings(store.settings),
     runner: store.runner,
     lastSyncAt: store.lastSyncAt,
@@ -244,7 +245,8 @@ router.get("/:id/account-sync", async (req, res) => {
   const runnable = new Set(syncableModules(store).map((x) => x.module.key));
   res.json({
     lastScheduledAt: store.accountSyncAt ?? null,
-    modules: MODULES.map((m) => {
+    // a Customer Service account only lists what it syncs
+    modules: MODULES.filter((m) => store.purpose !== "service" || runnable.has(m.key)).map((m) => {
       const st = states.find((x) => x.module === m.key);
       return {
         key: m.key,

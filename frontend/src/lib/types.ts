@@ -109,6 +109,8 @@ export interface Store {
   name: string;
   ebayUserId: string;
   marketplaceId: string;
+  /** "service": connected under Customer Service, only for messages, orders, returns and listings */
+  purpose?: "full" | "service";
   settings: StoreSettings;
   runner: { enabled: boolean; nextRunAt?: string; lastBatchAt?: string; lastError?: string };
   lastSyncAt?: string;

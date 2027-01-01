@@ -168,6 +168,10 @@ const storeSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
     ebayUserId: { type: String, required: true },
     name: { type: String, required: true },
+    /** "service" = connected under Customer Service: only messages, orders, returns and stock are synced, nothing is optimized */
+    purpose: { type: String, enum: ["full", "service"], default: "full" },
+    /** a "full" store that is also shown under Customer Service */
+    inService: { type: Boolean, default: false },
     marketplaceId: { type: String, default: "EBAY_US" },
     siteId: { type: Number, default: 0 },
     auth: {
@@ -200,6 +204,8 @@ export type StoreDocument = HydratedDocument<{
   userId: Types.ObjectId;
   ebayUserId: string;
   name: string;
+  purpose?: "full" | "service";
+  inService?: boolean;
   marketplaceId: string;
   siteId: number;
   auth: { refreshTokenEnc: string; refreshTokenExpiresAt?: Date; scopes: string[]; rejectedAt?: Date | null; rejectedError?: string };
