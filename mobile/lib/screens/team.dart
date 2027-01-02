@@ -159,11 +159,13 @@ class TeamPage extends StatelessWidget {
         if (p.n('lateMin') > 0) Line('Late', duration(p.n('lateMin'))),
         Line('Last used the Hub', timeAgo(p['lastSeenAt'])),
         if (w.isNotEmpty) ...[
+          if (p.ss('codes').isNotEmpty) Line('Code word in WATI', p.ss('codes').join(', ')),
           Line('Last reply in WATI', timeAgo(w['lastReplyAt'])),
           Line('Replies this shift', '${w.n('replies')} to ${count(w.n('customers'), 'customer')}'),
           Line('Customers waiting', '${w.n('waiting')}'),
           Line('Promised answers', w.n('promisedDue') > 0 ? '${w.n('promised')}, ${w.n('promisedDue')} overdue' : '${w.n('promised')}'),
         ],
+        for (final (key, label) in const [('phone', 'Phone'), ('computer', 'Computer')]) whereNow(label, p.m('places').m(key)),
         if (last != null)
           Align(
             alignment: Alignment.centerLeft,
@@ -182,6 +184,25 @@ class TeamPage extends StatelessWidget {
     );
   }
 }
+
+/// Where a device is now, or last was, while they were checked in.
+Widget whereNow(String label, J p) => Padding(
+  padding: const EdgeInsets.symmetric(vertical: 4),
+  child: Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(child: Text('$label location', style: T.body)),
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (p.isEmpty) const Text('Not shared yet', style: T.small),
+          if (p['at'] != null) ...[PlaceLine(p), Text(timeAgo(p['at']), style: T.small)],
+          if (p.s('error').isNotEmpty) Text('${p.s('error') == 'denied' ? 'Location blocked' : 'Location not found'}, ${timeAgo(p['errorAt'])}', style: T.small.copyWith(color: C.amber)),
+        ],
+      ),
+    ],
+  ),
+);
 
 class AlertsPage extends StatelessWidget {
   const AlertsPage({super.key});

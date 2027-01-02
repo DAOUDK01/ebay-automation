@@ -5,9 +5,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:hub_app/api.dart';
 import 'package:hub_app/main.dart';
+import 'package:hub_app/screens/dashboard.dart';
 import 'package:hub_app/screens/home.dart';
 import 'package:hub_app/screens/quotes.dart';
 import 'package:hub_app/screens/service.dart';
+import 'package:hub_app/screens/team.dart';
 import 'package:hub_app/util.dart';
 import 'package:hub_app/web.dart';
 import 'package:material_ui/material_ui.dart';
@@ -130,5 +132,53 @@ void main() {
     await t.tap(find.text('Sign in'));
     await t.pumpAndSettle();
     expect(find.text('Wrong email or password'), findsOneWidget);
+  });
+
+  testWidgets('admin: the AI cost is one small card, and a person shows where phone and computer are', (t) async {
+    final now = DateTime.now().toUtc();
+    String ago(int min) => now.subtract(Duration(minutes: min)).toIso8601String();
+    api = Api(
+      store: Memory()..value = 'x',
+      client: MockClient(
+        (r) async => json(switch (r.url.path) {
+          '/api/auth/me' => {'user': {'id': '9', 'name': 'Boss', 'email': 'b@x.test', 'role': 'admin'}},
+          '/api/dashboard/ai' => {'totalUsd': 12.4, 'calls': 812},
+          '/api/team' => {
+            'wati': {'connected': true},
+            'unplaced': [],
+            'shifts': [
+              {
+                'key': 'morning',
+                'people': [
+                  {
+                    'name': 'Ataullah', 'status': 'active', 'codes': ['AT'], 'periods': [{'in': ago(60)}], 'wati': {'state': 'working'},
+                    'places': {'phone': {'lat': 31.5, 'lng': 74.3, 'accuracy': 12, 'at': ago(3)}, 'computer': {'error': 'denied', 'errorAt': ago(9)}},
+                  },
+                ],
+              },
+            ],
+          },
+          _ => {'shift': null},
+        }),
+      ),
+    );
+    await api.restore();
+    t.view.physicalSize = const Size(1080, 2400);
+    t.view.devicePixelRatio = 2.6;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: ListView(children: const [AiTile()]))));
+    await t.pump(const Duration(milliseconds: 50));
+    expect(find.text(r'$12.40'), findsOneWidget);
+    expect(find.text('812 answers'), findsOneWidget);
+
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: TeamPage())));
+    await t.pump(const Duration(milliseconds: 50));
+    await t.tap(find.text('Ataullah').first);
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('within 12 m'), findsOneWidget);
+    expect(find.textContaining('Location blocked'), findsOneWidget);
+    expect(find.text('AT'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
   });
 }

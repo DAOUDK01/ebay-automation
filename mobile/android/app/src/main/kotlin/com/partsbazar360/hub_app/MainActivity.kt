@@ -1,8 +1,11 @@
 package com.partsbazar360.hub_app
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.print.PrintAttributes
 import android.print.PrintManager
 import io.flutter.embedding.android.FlutterActivity
@@ -50,6 +53,12 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 } catch (e: Exception) {
                     result.success(false)
+                }
+                // the notification that says the location is shared
+                "notify" -> {
+                    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7302)
+                    result.success(null)
                 }
                 else -> result.notImplemented()
             }

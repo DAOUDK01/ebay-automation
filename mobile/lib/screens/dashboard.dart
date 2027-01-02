@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../call.dart';
+import '../location.dart';
 import '../ui.dart';
 import '../util.dart';
 import '../web.dart';
@@ -71,6 +72,7 @@ class DashboardPage extends StatelessWidget {
         Tile('Follow-ups today', d.n('due') + d.n('overdue'), color: d.n('overdue') > 0 ? C.red : null, hint: d.n('overdue') > 0 ? '${d.n('overdue')} overdue' : 'None overdue', onTap: () => open('CRM')),
         Tile('Close to win', d.n('closing'), hint: '${d.n('wonThisMonth')} won this month', onTap: () => open('CRM')),
       ]),
+      const AiTile(),
       const TeamNow(),
       const PromisedCard(),
       next(context, d),
@@ -170,6 +172,26 @@ class Line extends StatelessWidget {
           child: Text(value, style: T.body.copyWith(fontWeight: FontWeight.w600, color: C.ink), textAlign: TextAlign.right),
         ),
       ],
+    ),
+  );
+}
+
+/// This month's AI cost; the details are on the website's page.
+class AiTile extends StatelessWidget {
+  const AiTile({super.key});
+  @override
+  Widget build(BuildContext context) => Live(
+    '/dashboard/ai',
+    inline: true,
+    quiet: true,
+    builder: (context, d, _) => Panel(
+      flush: true,
+      child: ListTile(
+        onTap: () => openWeb(context, '/dashboard/ai', 'AI usage and models'),
+        title: const Text('AI usage this month', style: T.small),
+        subtitle: Text('\$${d.n('totalUsd').toStringAsFixed(2)}', style: T.h1),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [Text(count(d.n('calls'), 'answer'), style: T.small), const Icon(Icons.chevron_right, color: C.soft)]),
+      ),
     ),
   );
 }
@@ -293,6 +315,7 @@ class _CheckInCardState extends State<CheckInCard> {
     final place = await findPlace();
     try {
       live.currentState?.put(await api.post('/team/me/place', place));
+      sharing.sync();
     } catch (_) {
       live.currentState?.reload(); // checked out meanwhile
     }
@@ -305,13 +328,14 @@ class _CheckInCardState extends State<CheckInCard> {
     final last = r.l('periods').lastOrNull;
     toast('Checked in at ${clock(last?['in'])}');
     // the time counts from the tap; the place follows when the phone has it
-    if (last != null && last['place'] == null) sharePlace();
+    last != null && last['place'] == null ? sharePlace() : sharing.sync();
   });
 
   Future<void> checkOut() async {
     if (!await confirm(context, 'Check out now?', text: 'If you come back, you can check in again.', yes: 'Check out')) return;
     await attempt(() async {
       final r = await api.post('/team/me/check-out');
+      sharing.stop();
       live.currentState?.put(r);
       toast(r['closedAt'] == null ? "You weren't checked in any more" : 'Checked out at ${clock(r['closedAt'])}');
     });
@@ -365,15 +389,44 @@ class _CheckInCardState extends State<CheckInCard> {
             if (working && next.isNotEmpty) ...[Act('Start ${shiftLabel[next]!.toLowerCase()}', checkIn, icon: Icons.login, main: true, color: C.green), const SizedBox(height: 8)],
             working ? Act('Check out', checkOut, icon: Icons.logout) : Act(periods.isEmpty ? 'Check in' : 'Check in again', checkIn, icon: Icons.login, main: true, color: C.green),
             const SizedBox(height: 12),
+            if (my.ss('codes').isNotEmpty) ...[
+              Text.rich(
+                TextSpan(
+                  text: 'End every WATI message with ',
+                  children: [
+                    TextSpan(text: my.ss('codes').join(' or '), style: const TextStyle(fontWeight: FontWeight.w700, color: C.ink)),
+                    const TextSpan(text: ', so your work is counted for you.'),
+                  ],
+                ),
+                style: T.body,
+              ),
+              const SizedBox(height: 8),
+            ],
             if (!working)
               const Text(
-                'When you check in, the app asks for your location. Your admin sees it with your check-in and check-out times, when you last used the Hub, and your activity in WATI: your replies and the chats you open from here.',
+                'When you check in, the app asks for your location. Until you check out, it is sent about every 5 minutes, also with the screen off. Your admin sees it with your check-in and check-out times, when you last used the Hub, and your activity in WATI: your replies and the chats you open from here.',
                 style: T.small,
               )
             else if (locating)
               const Text('Finding your location…', style: T.small)
             else if (last['place'] != null)
-              PlaceLine(last.m('place'), before: 'Location shared: ')
+              ListenableBuilder(
+                listenable: sharing,
+                builder: (context, _) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    PlaceLine(last.m('place'), before: 'Location at check-in: '),
+                    Text(sharing.on ? 'This phone shares your location until you check out.' : 'This phone is not sharing your location now.', style: T.small.copyWith(color: sharing.on ? null : C.amber)),
+                    if (!sharing.on)
+                      Row(
+                        children: [
+                          TextButton(onPressed: sharePlace, child: const Text('Share location')),
+                          TextButton(onPressed: Geolocator.openAppSettings, child: const Text('Open settings')),
+                        ],
+                      ),
+                  ],
+                ),
+              )
             else ...[
               Text(
                 error == 'denied'

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../location.dart';
 import '../ui.dart';
 import '../util.dart';
 import '../web.dart';
@@ -65,19 +66,23 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     look();
+    sharing.sync();
     timer = Timer.periodic(const Duration(seconds: 60), (_) => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ? look() : null);
   }
 
   @override
   void dispose() {
     timer?.cancel();
+    sharing.stop();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) look();
+    if (state != AppLifecycleState.resumed) return;
+    look();
+    sharing.sync();
   }
 
   Future<void> look() async {
@@ -208,7 +213,7 @@ class More extends StatelessWidget {
           ],
         ),
       ),
-      const Center(child: Text('PartsBazar360 Hub 1.0.0', style: T.small)),
+      const Center(child: Text('PartsBazar360 Hub 1.1.0', style: T.small)),
     ]);
   }
 }
