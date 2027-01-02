@@ -10,13 +10,8 @@ import { useStore } from "@/components/StoreContext";
 import { toast } from "@/components/toast";
 import { Alert, Button, Card, Toggle } from "@/components/ui";
 import { api, fetcher } from "@/lib/api";
+import { WORK_MODELS } from "@/lib/models";
 import type { ShippingPolicy, StoreSettings } from "@/lib/types";
-
-const MODELS = [
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5 (best quality)", inp: 4, out: 20 },
-  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (about half the cost)", inp: 2, out: 10 },
-  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (cheapest, lower quality)", inp: 0.1, out: 0.5 },
-];
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -248,13 +243,22 @@ export default function SettingsPage() {
       </Card>}
 
       <Card title="Claude" icon={Sparkles}>
-        <div className="grid gap-4 md:grid-cols-4">
-          <Field label="Model">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <Field label="Model for chats" hint="Reply drafts and the AI assistant.">
+            <select className="input" value={s.claude.chatModel} onChange={(e) => up("claude.chatModel", e.target.value)}>
+              {WORK_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {!service && <><Field label="Model for listings" hint="The listing optimizer, usually the biggest cost.">
             <select
               className="input"
               value={s.claude.model}
               onChange={(e) => {
-                const m = MODELS.find((x) => x.id === e.target.value);
+                const m = WORK_MODELS.find((x) => x.id === e.target.value);
                 up("claude.model", e.target.value);
                 if (m) {
                   up("claude.inputPricePerMtok", m.inp);
@@ -262,30 +266,30 @@ export default function SettingsPage() {
                 }
               }}
             >
-              {MODELS.map((m) => (
+              {WORK_MODELS.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label}
                 </option>
               ))}
-              {!MODELS.some((m) => m.id === s.claude.model) && <option value={s.claude.model}>{s.claude.model}</option>}
+              {!WORK_MODELS.some((m) => m.id === s.claude.model) && <option value={s.claude.model}>{s.claude.model}</option>}
             </select>
           </Field>
-          <Field label="Effort" hint="Higher = more careful, more expensive.">
+          <Field label="Effort for listings" hint="Higher = more careful, more expensive.">
             <select className="input" value={s.claude.effort} onChange={(e) => up("claude.effort", e.target.value)}>
               <option value="low">Low</option>
               <option value="medium">Medium</option>
               <option value="high">High</option>
             </select>
-          </Field>
+          </Field></>}
           <Field label="Monthly budget (USD)" hint={service ? "Drafts and the AI assistant stop when reached." : "The runner pauses when reached."}>
             <Num value={s.claude.monthlyBudgetUsd} step={5} onChange={(v) => up("claude.monthlyBudgetUsd", v)} />
           </Field>
-          <Field label="Price per 1M tokens (in / out)">
+          {!service && <Field label="Listing model price per 1M tokens (in / out)">
             <div className="flex gap-2">
               <Num value={s.claude.inputPricePerMtok} step={0.1} onChange={(v) => up("claude.inputPricePerMtok", v)} />
               <Num value={s.claude.outputPricePerMtok} step={0.1} onChange={(v) => up("claude.outputPricePerMtok", v)} />
             </div>
-          </Field>
+          </Field>}
         </div>
       </Card>
 

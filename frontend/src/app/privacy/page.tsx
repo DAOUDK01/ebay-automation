@@ -42,7 +42,7 @@ export default function PrivacyPage() {
           <h2 className="text-base font-semibold text-slate-900">Service providers</h2>
           <p>
             Listing details (titles, specifics, descriptions and competitor prices) are sent to Anthropic&apos;s Claude
-            API to generate suggestions. The app is hosted on Vercel and Railway.
+            API, or to Google&apos;s Gemini API when Claude is unavailable, to generate suggestions. The app is hosted on Vercel and Railway.
           </p>
         </section>
         <section>

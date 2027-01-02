@@ -12,6 +12,7 @@ import { HttpError, parseBody } from "../../middleware/error";
 import { Listing } from "../../models/Listing";
 import { Proposal } from "../../models/Proposal";
 import { resolveSettings, type StoreDocument } from "../../models/Store";
+import { workModel } from "../../lib/models";
 import { addUsage, monthSpend } from "../../models/Usage";
 import { PostOrderCase } from "../returns/model";
 import { assist, type AssistFn } from "./assist";
@@ -304,7 +305,7 @@ export async function buildDraftInput(store: StoreDocument, messages: Msg[], ins
 async function claudeFor(store: StoreDocument) {
   const c = resolveSettings(store.settings).claude;
   if ((await monthSpend(store._id)) >= c.monthlyBudgetUsd) throw new HttpError(402, `Monthly Claude budget $${c.monthlyBudgetUsd} reached - raise it in Settings`);
-  return { model: c.model, inputPricePerMtok: c.inputPricePerMtok, outputPricePerMtok: c.outputPricePerMtok };
+  return workModel(c.chatModel);
 }
 
 router.post("/threads/:id/draft", async (req, res) => {

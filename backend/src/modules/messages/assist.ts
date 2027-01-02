@@ -5,6 +5,8 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { FALLBACK_MODELS } from "../../lib/claude";
+import { geminiWithTools, withGeminiBackup } from "../../lib/geminiBackup";
 import { partsForVehicle } from "../../master/tools";
 import { searchParts } from "../../master/search";
 import { supplierLabel } from "../../master/suppliers";
@@ -130,19 +132,57 @@ export const assistDeps = {
   create: async (request: any): Promise<any> => (client ??= new Anthropic()).beta.messages.create(request, { timeout: 120_000 }) as any,
 };
 
+const chatText = (chat: DraftInput) => `The conversation we are looking at:\n${JSON.stringify(chat)}`;
+const turnText = (t: AssistTurn) => (t.from === "team" ? `Question from the team: ${t.text}` : t.text);
+
+type Sum = Omit<DraftResult, "text">;
+
 export const assist: AssistFn = async (input, opts) => {
+  // Claude can run out halfway through its searches: that part is paid for, and Gemini starts the question again
+  const claude: Sum = { costUsd: 0, inputTokens: 0, outputTokens: 0 };
+  const plusClaude = <T extends Partial<Sum>>(r: T) =>
+    Object.assign(r, {
+      costUsd: (r.costUsd ?? 0) + claude.costUsd,
+      inputTokens: (r.inputTokens ?? 0) + claude.inputTokens,
+      outputTokens: (r.outputTokens ?? 0) + claude.outputTokens,
+    });
+  return withGeminiBackup(
+    () => assistWithClaude(input, opts, claude),
+    async () => {
+      const turns: AssistTurn[] = [...input.history, { from: "team", text: input.question }];
+      try {
+        return plusClaude(
+          await geminiWithTools({
+            system: ASSIST_PROMPT,
+            messages: [
+              { role: "user", content: chatText(input.chat) },
+              ...turns.map((t) => ({ role: t.from === "team" ? ("user" as const) : ("assistant" as const), content: turnText(t) })),
+            ],
+            tools: TOOLS,
+            runTool: (name, args) => runTool(input.userId, name, args),
+            maxRounds: MAX_ROUNDS,
+            effort: "medium",
+          }),
+        );
+      } catch (e: any) {
+        throw plusClaude(e);
+      }
+    },
+  );
+};
+
+async function assistWithClaude(input: AssistInput, opts: DraftOptions, sum: Sum): Promise<DraftResult> {
   const { chat, history, question, userId } = input;
   const messages: any[] = [
-    { role: "user", content: [{ type: "text", text: `The conversation we are looking at:\n${JSON.stringify(chat)}`, cache_control: { type: "ephemeral" } }] },
+    { role: "user", content: [{ type: "text", text: chatText(chat), cache_control: { type: "ephemeral" } }] },
   ];
   // the API wants user and assistant in turn: the first question joins the conversation above
   for (const t of [...history, { from: "team", text: question } as AssistTurn]) {
     const last = messages[messages.length - 1];
-    const block = { type: "text", text: t.from === "team" ? `Question from the team: ${t.text}` : t.text };
+    const block = { type: "text", text: turnText(t) };
     if (last.role === (t.from === "team" ? "user" : "assistant")) last.content.push(block);
     else messages.push({ role: t.from === "team" ? "user" : "assistant", content: [block] });
   }
-  const sum = { costUsd: 0, inputTokens: 0, outputTokens: 0 };
   try {
     for (let round = 0; ; round++) {
       const resp = await assistDeps.create({
@@ -153,8 +193,7 @@ export const assist: AssistFn = async (input, opts) => {
         tools: TOOLS,
         tool_choice: { type: round < MAX_ROUNDS ? "auto" : "none" },
         messages,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
+        ...(FALLBACK_MODELS.has(opts.model) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {}),
       });
       const u = resp.usage ?? {};
       const inTok = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) * 1.25 + (u.cache_read_input_tokens ?? 0) * 0.1;
@@ -176,4 +215,4 @@ export const assist: AssistFn = async (input, opts) => {
   } catch (e: any) {
     throw Object.assign(e instanceof Error ? e : new Error(String(e)), sum); // what was spent still counts
   }
-};
+}

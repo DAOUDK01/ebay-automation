@@ -184,7 +184,8 @@ test("settings merge keeps new defaults", () => {
   assert.equal(s.mode, "auto");
   assert.equal(s.modules.pricing.maxChangePct, 3);
   assert.equal(s.modules.pricing.feePct, 13.5);
-  assert.equal(s.claude.model, "claude-opus-5-5");
+  assert.deepEqual([s.claude.model, s.claude.inputPricePerMtok, s.claude.outputPricePerMtok, s.claude.chatModel], ["claude-sonnet-5-6", 2, 10, "claude-sonnet-5-6"]);
+  assert.equal(resolveSettings({ claude: { model: "claude-opus-5-5" } } as any).claude.model, "claude-opus-5-5", "a store's own choice stays");
 });
 
 test("Trading XML: parse GetItem and build ReviseFixedPriceItem", () => {

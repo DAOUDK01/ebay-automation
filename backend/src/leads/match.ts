@@ -251,7 +251,7 @@ export async function matchInventory(userId: Types.ObjectId | string, req: Reque
         })),
       },
       schema: MATCH_SCHEMA as any,
-      ...claudeConfig(),
+      ...(await claudeConfig(userId)),
       maxTokens: 3000,
     });
     await addMasterUsage(userId, r.costUsd);

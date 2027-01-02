@@ -1,3 +1,4 @@
+import { DEFAULT_WORK_MODEL, WORK_MODEL_IDS } from "../lib/models";
 import { z } from "zod";
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "use HH:MM");
@@ -54,6 +55,7 @@ export const settingsSchema = z.object({
   excludeSeller: z.string().max(64),
   claude: z.object({
     model: z.string().min(3),
+    chatModel: z.enum(WORK_MODEL_IDS).default(DEFAULT_WORK_MODEL),
     effort: z.enum(["low", "medium", "high"]),
     monthlyBudgetUsd: z.number().min(0).max(100000),
     inputPricePerMtok: z.number().min(0),

@@ -5,9 +5,12 @@ import type { Aspect, Competitor, EbayItem } from "./ebay/types";
 import type { FitmentEvidence } from "./fitment";
 import { descriptionToText } from "./description";
 import type { ShippingEstimate } from "./shipping";
+import { geminiAnswer, withGeminiBackup } from "./geminiBackup";
 
 /** Models that accept server-side refusal fallbacks ("default" routing). */
-const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1"]);
+export const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-fable-5-1"]);
+/** Sonnet 5.6 can give up on the JSON format: the answer is then not usable */
+const BAD_FORMAT = "schema_enforcement_failed";
 
 export interface ClaudeSuggestion {
   title: string;
@@ -367,6 +370,16 @@ export async function suggestImprovements(
     messages: [{ role: "user", content: JSON.stringify(payload) }],
   };
 
+  return withGeminiBackup(
+    () => suggestWithClaude(request, opts),
+    async () => {
+      const { text, ...spent } = await geminiAnswer({ system: SYSTEM_PROMPT, payload, schema: SUGGESTION_SCHEMA, effort: opts.effort });
+      return { suggestion: JSON.parse(text) as ClaudeSuggestion, ...spent };
+    },
+  );
+}
+
+async function suggestWithClaude(request: object, opts: ClaudeOptions): Promise<SuggestResult> {
   const resp: any = FALLBACK_MODELS.has(opts.model)
     ? await getClient().beta.messages.create({
         ...(request as any),
@@ -383,12 +396,12 @@ export async function suggestImprovements(
 
   if (resp.stop_reason === "refusal") throw Object.assign(new Error("Claude declined this listing"), { costUsd });
   if (resp.stop_reason === "max_tokens") throw Object.assign(new Error("Claude response was cut off"), { costUsd });
+  if (resp.stop_reason === BAD_FORMAT) throw Object.assign(new Error("Claude's answer wasn't in the right format, please try again"), { costUsd });
   const text = (resp.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   return { suggestion: JSON.parse(text) as ClaudeSuggestion, costUsd, inputTokens: Math.round(inputTokens), outputTokens };
 }
 
-/** A one-off structured answer from Claude (Master Inventory: column mapping, part research). */
-export async function askJson<T>(opts: {
+interface AskOptions {
   system: string;
   payload: unknown;
   schema: Record<string, unknown>;
@@ -397,10 +410,23 @@ export async function askJson<T>(opts: {
   inputPricePerMtok: number;
   outputPricePerMtok: number;
   maxTokens?: number;
-}): Promise<{ data: T; costUsd: number }> {
+}
+
+/** A one-off structured answer (leads, part research, column mapping, team summary): Claude, or Gemini when it is out of credits. */
+export function askJson<T>(opts: AskOptions): Promise<{ data: T; costUsd: number }> {
+  return withGeminiBackup(
+    () => askClaude<T>(opts),
+    async () => {
+      const { text, costUsd } = await geminiAnswer(opts);
+      return { data: JSON.parse(text) as T, costUsd };
+    },
+  );
+}
+
+async function askClaude<T>(opts: AskOptions): Promise<{ data: T; costUsd: number }> {
   const request = {
     model: opts.model,
-    max_tokens: opts.maxTokens ?? 8000,
+    max_tokens: Math.max(opts.maxTokens ?? 0, 8000), // its thinking counts too: a tight limit cuts the answer off
     output_config: { effort: opts.effort, format: { type: "json_schema", schema: opts.schema } },
     system: [{ type: "text", text: opts.system, cache_control: { type: "ephemeral" } }],
     messages: [{ role: "user", content: JSON.stringify(opts.payload) }],
@@ -413,6 +439,7 @@ export async function askJson<T>(opts: {
   const costUsd = (input / 1e6) * opts.inputPricePerMtok + ((u.output_tokens ?? 0) / 1e6) * opts.outputPricePerMtok;
   if (resp.stop_reason === "refusal") throw Object.assign(new Error("Claude declined this request"), { costUsd });
   if (resp.stop_reason === "max_tokens") throw Object.assign(new Error("Claude's answer was cut off"), { costUsd });
+  if (resp.stop_reason === BAD_FORMAT) throw Object.assign(new Error("Claude's answer wasn't in the right format, please try again"), { costUsd });
   const text = (resp.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   return { data: JSON.parse(text) as T, costUsd };
 }

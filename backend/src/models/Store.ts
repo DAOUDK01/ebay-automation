@@ -1,3 +1,4 @@
+import { DEFAULT_WORK_MODEL, WORK_MODELS, type WorkModel } from "../lib/models";
 import { Schema, model, Types, HydratedDocument } from "mongoose";
 
 /** Everything a user can tune per eBay store. Defaults = safe "review" mode. */
@@ -15,7 +16,10 @@ export interface StoreSettings {
   competitorCount: number;
   excludeSeller: string;
   claude: {
+    /** the listing optimizer's model (effort and prices below are for it) */
     model: string;
+    /** reply drafts and the assistant in chats */
+    chatModel: WorkModel;
     effort: "low" | "medium" | "high";
     monthlyBudgetUsd: number;
     inputPricePerMtok: number;
@@ -113,11 +117,12 @@ export const DEFAULT_SETTINGS: StoreSettings = {
   competitorCount: 15,
   excludeSeller: "",
   claude: {
-    model: "claude-opus-5-5",
+    model: DEFAULT_WORK_MODEL,
+    chatModel: DEFAULT_WORK_MODEL,
     effort: "medium",
     monthlyBudgetUsd: 90,
-    inputPricePerMtok: 4,
-    outputPricePerMtok: 20,
+    inputPricePerMtok: WORK_MODELS[DEFAULT_WORK_MODEL][0],
+    outputPricePerMtok: WORK_MODELS[DEFAULT_WORK_MODEL][1],
   },
   modules: {
     title: { enabled: true, template: "" },

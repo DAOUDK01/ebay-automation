@@ -28,6 +28,8 @@ export interface StoreSettings {
   excludeSeller: string;
   claude: {
     model: string;
+    /** reply drafts and the assistant in chats */
+    chatModel: string;
     effort: "low" | "medium" | "high";
     monthlyBudgetUsd: number;
     inputPricePerMtok: number;

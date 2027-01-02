@@ -129,7 +129,7 @@ export async function extractRequest(userId: Types.ObjectId | string, text: stri
       system: EXTRACT_PROMPT,
       payload: { customer_messages: t },
       schema: EXTRACT_SCHEMA as any,
-      ...claudeConfig(),
+      ...(await claudeConfig(userId)),
       maxTokens: 2000,
     });
     await addMasterUsage(userId, r.costUsd);

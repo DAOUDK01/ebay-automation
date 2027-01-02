@@ -263,7 +263,7 @@ test("API: threads, read, reply (confirm-gated), templates, Claude draft", async
   let seen: DraftInput | null = null;
   deps.draft = async (input, opts) => {
     seen = input;
-    assert.equal(opts.model, DEFAULT_SETTINGS.claude.model);
+    assert.deepEqual(opts, { model: "claude-sonnet-5-6", inputPricePerMtok: 2, outputPricePerMtok: 10 }, "the model for chats");
     return { text: "Hi buyer_bob, yes - it fits a 2019 Camry SE. Thanks, Demo Parts Outlet", costUsd: 0.002, inputTokens: 900, outputTokens: 60 };
   };
   const callsBefore = t.calls.length;

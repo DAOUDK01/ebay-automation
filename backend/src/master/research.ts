@@ -7,6 +7,8 @@
 import type { Types } from "mongoose";
 import { env } from "../config/env";
 import { askJson } from "../lib/claude";
+import { WatiSettings } from "../leads/models";
+import { workModel } from "../lib/models";
 import { RestClient } from "../lib/ebay/rest";
 import { clientsFor } from "../lib/ebay/sell";
 import type { EbayItem } from "../lib/ebay/types";
@@ -98,9 +100,10 @@ export const researchDeps = {
   },
 };
 
-export function claudeConfig() {
-  const c = DEFAULT_SETTINGS.claude;
-  return { model: c.model, effort: "low" as const, inputPricePerMtok: c.inputPricePerMtok, outputPricePerMtok: c.outputPricePerMtok };
+/** Leads, imports, part research, column mapping and the team summary: the model chosen under Leads > Settings. */
+export async function claudeConfig(userId: Types.ObjectId | string) {
+  const st = await WatiSettings.findOne({ userId }).select("aiModel").lean();
+  return { ...workModel(st?.aiModel), effort: "low" as const };
 }
 
 export async function assertBudget(userId: Types.ObjectId | string) {
@@ -170,7 +173,7 @@ export async function researchPart(userId: Types.ObjectId | string, partNumber: 
 
   let costUsd = 0;
   try {
-    const r = await researchDeps.ask<ResearchAnswer>({ system: RESEARCH_PROMPT, payload, schema: RESEARCH_SCHEMA as any, ...claudeConfig(), maxTokens: 6000 });
+    const r = await researchDeps.ask<ResearchAnswer>({ system: RESEARCH_PROMPT, payload, schema: RESEARCH_SCHEMA as any, ...(await claudeConfig(userId)), maxTokens: 6000 });
     costUsd = r.costUsd;
     await addMasterUsage(userId, costUsd);
     const { trusted: interchange, unverified: interchangeUnverified } = splitInterchange(r.data, norm);
@@ -218,7 +221,7 @@ export async function suggestMappingWithClaude(userId: Types.ObjectId | string, 
   await assertBudget(userId);
   const payload = { headers, sample_rows: sample.slice(0, 15).map((r) => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").slice(0, 80)]))) };
   try {
-    const r = await researchDeps.ask<Record<string, string | string[]>>({ system: MAPPING_PROMPT, payload, schema: MAPPING_SCHEMA as any, ...claudeConfig(), maxTokens: 3000 });
+    const r = await researchDeps.ask<Record<string, string | string[]>>({ system: MAPPING_PROMPT, payload, schema: MAPPING_SCHEMA as any, ...(await claudeConfig(userId)), maxTokens: 3000 });
     await addMasterUsage(userId, r.costUsd);
     const idx = (h: string) => headers.indexOf(h);
     const mapping: Record<string, number | number[]> = {};

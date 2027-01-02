@@ -33,6 +33,8 @@ const watiSettingsSchema = new Schema(
     assignCount: { type: Number, default: 0 },
     /** read part numbers with Claude when a message has none in a recognizable form */
     useClaude: { type: Boolean, default: true },
+    /** Claude model for everything paid from the Master Inventory budget ("" = the default), see lib/models */
+    aiModel: { type: String, default: "" },
     lastWebhookAt: { type: Date, default: null },
     /** the last agent reply WATI told us about (null = that event isn't switched on in WATI) */
     lastReplyAt: { type: Date, default: null },

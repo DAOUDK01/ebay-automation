@@ -1,4 +1,5 @@
 /** /api/leads (signed in) and /api/wati/webhook/:key (called by WATI). */
+import { WORK_MODEL_IDS, workModel } from "../lib/models";
 import { randomBytes } from "node:crypto";
 import { Router, type Request } from "express";
 import { Types } from "mongoose";
@@ -44,6 +45,7 @@ const publicSettings = (s: any) => ({
   team: s.team ?? [],
   unavailableAssignee: s.unavailableAssignee ?? "",
   useClaude: s.useClaude !== false,
+  aiModel: workModel(s.aiModel).model,
   autoAssign: !!s.autoAssign,
   /** WATI tells us about agents' replies too */
   lastReplyAt: s.lastReplyAt ?? null,
@@ -151,6 +153,7 @@ export function leadsRouter() {
         team: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
         unavailableAssignee: z.string().trim().max(60).optional(),
         useClaude: z.boolean().optional(),
+        aiModel: z.enum(WORK_MODEL_IDS).optional(),
         autoAssign: z.boolean().optional(),
       }),
       req.body,
@@ -160,6 +163,7 @@ export function leadsRouter() {
     if (body.team) st.team = [...new Set(body.team)];
     if (body.unavailableAssignee !== undefined) st.unavailableAssignee = body.unavailableAssignee;
     if (body.useClaude !== undefined) st.useClaude = body.useClaude;
+    if (body.aiModel) st.aiModel = body.aiModel;
     if (body.autoAssign !== undefined) st.autoAssign = body.autoAssign;
     st.tokenEnc = ""; // replies aren't sent from here any more: no WATI token is kept
     await st.save();

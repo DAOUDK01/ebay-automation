@@ -228,6 +228,8 @@ test("turning a login off, changing its role or its password works at once", asy
   assert.equal((await call(`/users/${ownerId}/password`, "POST", { password: "taken-over-1" }, sara)).status, 403);
   await call(`/users/${saraId}`, "PATCH", { role: "wati" });
   assert.equal((await call("/stores", "GET", undefined, sara)).status, 403);
+  assert.equal((await call("/leads/settings", "PUT", { aiModel: "claude-opus-5-5" }, sara)).status, 403, "only admins choose the AI model");
+  assert.equal((await call(`/stores/${ownerId}`, "PATCH", { settings: {} }, sara)).status, 403);
 });
 
 test("changing the shared password ends every other session", async () => {

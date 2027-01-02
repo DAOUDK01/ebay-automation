@@ -16,7 +16,7 @@ import { MATCH_PROMPT, modelWord } from "../src/leads/match";
 import { Lead, LeadMessage } from "../src/leads/models";
 import { analyzeDueLeads } from "../src/leads/process";
 import { ListingPart, Vendor, VendorItem } from "../src/master/models";
-import { researchDeps } from "../src/master/research";
+import { claudeConfig, researchDeps } from "../src/master/research";
 import { DEFAULT_SETTINGS, Store } from "../src/models/Store";
 import { searchDeps } from "../src/master/search";
 import { vinDeps } from "../src/master/vin";
@@ -148,6 +148,12 @@ test("settings: webhook address per user, WATI account for chat links, team", as
   assert.equal(saved.json.settings.watiAccount, "10253005");
   assert.deepEqual(saved.json.settings.team, ["Ali", "Sara"]);
   assert.equal((await call("/leads/settings", "PUT", { watiAccount: "https://evil.example" })).status, 400);
+  // the AI model: Sonnet until another is chosen, and only ones we know the price of
+  assert.equal(saved.json.settings.aiModel, "claude-sonnet-5-6");
+  assert.deepEqual(await claudeConfig(userId), { model: "claude-sonnet-5-6", effort: "low", inputPricePerMtok: 2, outputPricePerMtok: 10 });
+  assert.equal((await call("/leads/settings", "PUT", { aiModel: "claude-made-up" })).status, 400);
+  assert.equal((await call("/leads/settings", "PUT", { aiModel: "claude-haiku-5-5" })).json.settings.aiModel, "claude-haiku-5-5");
+  assert.deepEqual(await claudeConfig(userId), { model: "claude-haiku-5-5", effort: "low", inputPricePerMtok: 0.1, outputPricePerMtok: 0.5 });
   hookUrl = saved.json.settings.webhookUrl.replace(/^.*\/api/, base);
 });
 

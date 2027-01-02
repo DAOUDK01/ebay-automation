@@ -40,7 +40,7 @@ export async function writeSummary(businessId: string, s: { from: string; to: st
   };
   let r: { data: { overall: string; people: { n: number; text: string }[] }; costUsd: number };
   try {
-    r = await writeDeps.ask({ system: PROMPT, payload, schema: SCHEMA, ...claudeConfig(), maxTokens: 8000 });
+    r = await writeDeps.ask({ system: PROMPT, payload, schema: SCHEMA, ...(await claudeConfig(businessId)), maxTokens: 8000 });
   } catch (e: any) {
     if (e?.costUsd) await addMasterUsage(businessId, e.costUsd);
     logger.warn(`team summary: ${e?.message ?? e}`);

@@ -3,6 +3,7 @@
  * return status. Returns text for the user to edit - it never sends anything.
  */
 import Anthropic from "@anthropic-ai/sdk";
+import { geminiAnswer, withGeminiBackup } from "../../lib/geminiBackup";
 
 export interface DraftInput {
   storeName: string;
@@ -55,10 +56,16 @@ Return only the reply text.`;
 let client: Anthropic | null = null;
 const getClient = () => (client ??= new Anthropic()); // reads ANTHROPIC_API_KEY
 
-export const draftReply: DraftFn = async (input, opts) => {
+export const draftReply: DraftFn = (input, opts) =>
+  withGeminiBackup(
+    () => draftWithClaude(input, opts),
+    () => geminiAnswer({ system: DRAFT_SYSTEM_PROMPT, payload: input, effort: "medium" }),
+  );
+
+const draftWithClaude: DraftFn = async (input, opts) => {
   const resp: any = await getClient().messages.create({
     model: opts.model,
-    max_tokens: 4000,
+    max_tokens: 8000,
     system: DRAFT_SYSTEM_PROMPT,
     messages: [{ role: "user", content: JSON.stringify(input) }],
   } as any);

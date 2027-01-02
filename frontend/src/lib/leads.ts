@@ -81,6 +81,8 @@ export interface LeadSettings {
   team: string[];
   unavailableAssignee: string;
   useClaude: boolean;
+  /** Claude model for reading messages, stock checks, part research, column mapping and the team summary */
+  aiModel: string;
   autoAssign: boolean;
   /** the last agent reply WATI told us about */
   lastReplyAt: string | null;

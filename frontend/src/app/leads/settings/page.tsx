@@ -9,6 +9,7 @@ import { toast } from "@/components/toast";
 import { Alert, Button, Card, Spinner, Toggle } from "@/components/ui";
 import { api, fetcher, timeAgo } from "@/lib/api";
 import type { LeadSettings } from "@/lib/leads";
+import { WORK_MODELS } from "@/lib/models";
 
 function copy(text: string) {
   navigator.clipboard.writeText(text).then(
@@ -27,23 +28,25 @@ export default function LeadSettingsPage() {
   const [person, setPerson] = useState("");
   const [redTo, setRedTo] = useState("");
   const [useClaude, setUseClaude] = useState(true);
+  const [aiModel, setAiModel] = useState("");
   const [busy, setBusy] = useState(false);
 
   // only when these change: the page refreshes itself, and that mustn't undo what somebody is typing
-  const stored = s && JSON.stringify([s.watiAccount, s.team, s.unavailableAssignee, s.useClaude]);
+  const stored = s && JSON.stringify([s.watiAccount, s.team, s.unavailableAssignee, s.useClaude, s.aiModel]);
   useEffect(() => {
     if (!s) return;
     setAccount(s.watiAccount);
     setTeam(s.team);
     setRedTo(s.unavailableAssignee);
     setUseClaude(s.useClaude);
+    setAiModel(s.aiModel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stored]);
 
   if (error) return <Alert>{error.message}</Alert>;
   if (!s) return <Spinner />;
 
-  async function save(body: Partial<{ watiAccount: string; team: string[]; unavailableAssignee: string; useClaude: boolean }>) {
+  async function save(body: Partial<{ watiAccount: string; team: string[]; unavailableAssignee: string; useClaude: boolean; aiModel: string }>) {
     setBusy(true);
     try {
       mutate(await api<{ settings: LeadSettings }>("/leads/settings", { method: "PUT", body }), { revalidate: false });
@@ -68,7 +71,7 @@ export default function LeadSettingsPage() {
     if (p && !team.includes(p)) setTeam([...team, p]);
     setPerson("");
   };
-  const dirty = JSON.stringify(team) !== JSON.stringify(s.team) || redTo !== s.unavailableAssignee || useClaude !== s.useClaude;
+  const dirty = JSON.stringify(team) !== JSON.stringify(s.team) || redTo !== s.unavailableAssignee || useClaude !== s.useClaude || aiModel !== s.aiModel;
 
   return (
     <div className="space-y-6">
@@ -120,7 +123,7 @@ export default function LeadSettingsPage() {
         title="Team and AI"
         actions={
           dirty && (
-            <Button size="sm" loading={busy} onClick={() => save({ team, unavailableAssignee: redTo, useClaude })}>
+            <Button size="sm" loading={busy} onClick={() => save({ team, unavailableAssignee: redTo, useClaude, aiModel })}>
               Save
             </Button>
           )
@@ -167,8 +170,19 @@ export default function LeadSettingsPage() {
             <Toggle
               checked={useClaude}
               onChange={setUseClaude}
-              label="AI reads the messages (car, parts, part numbers) and judges the stock matches. About a cent per conversation, from the Master Inventory budget. Off = part numbers only."
+              label="AI reads the messages (car, parts, part numbers) and judges the stock matches, from the Master Inventory budget. Off = part numbers only."
             />
+            <div>
+              <label className="label" htmlFor="ai-model">AI model</label>
+              <select id="ai-model" className="input" value={aiModel} onChange={(e) => setAiModel(e.target.value)}>
+                {WORK_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-0.5 text-xs text-slate-400">Also used for imported customers, part research, vendor sheet columns and the team summary.</p>
+            </div>
           </div>
         </div>
       </Card>

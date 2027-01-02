@@ -57,6 +57,7 @@ Fill in `backend/.env`:
 | `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` | developer.ebay.com â†’ Application Keys (Production) |
 | `EBAY_RUNAME` | developer.ebay.com â†’ User Tokens â†’ *Get a Token from eBay via Your Application* â†’ your RuName |
 | `ANTHROPIC_API_KEY` | console.anthropic.com |
+| `GEMINI_API_KEY` (optional) | aistudio.google.com, with billing turned on (on the free tier Google uses what is sent to improve its products). Gemini answers when the Claude account is out of credits or over its spend limit (`backend/src/lib/geminiBackup.ts`); the monthly budgets count both |
 
 **RuName settings:** set the *Auth accepted URL* to `https://<your-domain>/api/ebay/callback`. eBay requires https.
 
@@ -137,12 +138,14 @@ npm test
 
 | Model | Approx. per listing | ~Listings per $90 |
 |---|---|---|
-| Claude Opus 5.5 (default, medium effort) | $0.04â€“0.08 | 1,200â€“2,000 |
-| Claude Sonnet 5.5 | $0.02â€“0.04 | 2,500â€“4,000 |
+| Claude Opus 5.5 (medium effort) | $0.04â€“0.08 | 1,200â€“2,000 |
+| Claude Sonnet 5.6 (default) | $0.02â€“0.04 | 2,500â€“4,000 |
 
 These are estimates. Actual spend is tracked per store and month on the Overview tab.
 
-Opus 5.5 and Sonnet 5.5 calls also enable Anthropic's server-side refusal fallback (`fallbacks: "default"`). If one model declines a listing, another model completes it in the same request.
+Everything else runs on Claude Sonnet 5.6 unless an admin chooses Haiku (cheapest) or Opus: under **Leads > Settings** for reading messages, stock checks, part research, column mapping and the team summary, and in each store's **Settings** for reply drafts and the chat assistant. The choices and their prices are in `backend/src/lib/models.ts`.
+
+Opus 5.5 and Sonnet 5.6 calls also enable Anthropic's server-side refusal fallback (`fallbacks: "default"`). If one model declines a listing, another model completes it in the same request.
 
 ## Deploying
 
