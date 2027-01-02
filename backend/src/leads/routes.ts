@@ -110,8 +110,8 @@ export function watiWebhookRouter() {
         const operator = agentOf(b);
         if (!operator) return;
         const text = String(b.text ?? "");
-        await noteReply(st.userId, { waId: String(b.waId), operator, email: b.operatorEmail, text, type: String(b.type ?? "text"), conversationId: String(b.conversationId ?? ""), at });
-        await recordReply(st.userId, { waId: String(b.waId), operator, text, at });
+        const signer = await noteReply(st.userId, { waId: String(b.waId), operator, email: b.operatorEmail, text, type: String(b.type ?? "text"), conversationId: String(b.conversationId ?? ""), at });
+        await recordReply(st.userId, { waId: String(b.waId), operator: signer || operator, text, at });
         await WatiSettings.updateOne({ _id: st._id }, { $set: { lastReplyAt: new Date() } });
         return;
       }

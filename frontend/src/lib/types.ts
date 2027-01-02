@@ -7,6 +7,8 @@ export interface User {
 
 /** a login, as admins see it on the Users page */
 export interface TeamUser extends User {
+  /** what they end their WATI messages with */
+  codes: string[];
   /** the first account: always an admin */
   main: boolean;
   active: boolean;

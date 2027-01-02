@@ -24,6 +24,8 @@ const userSchema = new Schema(
     offDays: { type: [new Schema({ from: String, days: [Number] }, { _id: false })], default: undefined },
     /** an admin has seen the team alerts up to here */
     teamAlertsSeenAt: { type: Date, default: null },
+    /** what they end their WATI messages with, so a shared WATI login doesn't matter (team/codes.ts) */
+    watiCodes: { type: [String], default: undefined },
     /** the last WATI chat they opened from the Hub, and whose it was */
     watiOpenedAt: { type: Date, default: null },
     watiOpenedName: { type: String, default: "" },

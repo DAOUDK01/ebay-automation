@@ -3,7 +3,7 @@ import { Bell, CalendarCheck, Hourglass, ListTodo, Store as StoreIcon, UserCheck
 import Link from "next/link";
 import type { ReactNode } from "react";
 import useSWR from "swr";
-import { AiCard } from "@/components/AiCard";
+import { AiTile } from "@/components/AiCard";
 import { CheckInCard } from "@/components/CheckIn";
 import { CallButton } from "@/components/phone/CallButton";
 import { AlertList } from "@/components/team/AlertList";
@@ -57,7 +57,7 @@ export default function DashboardPage() {
   );
 }
 
-const Tiles = ({ children }: { children: ReactNode }) => <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">{children}</div>;
+const Tiles = ({ five, children }: { five?: boolean; children: ReactNode }) => <div className={cx("grid grid-cols-2 gap-4", five ? "md:grid-cols-3 xl:grid-cols-5" : "lg:grid-cols-4")}>{children}</div>;
 
 function MemberView({ d, name }: { d: Dashboard; name: string }) {
   const own = `assignee=${encodeURIComponent(name)}`;
@@ -94,13 +94,13 @@ function AdminView({ d }: { d: Dashboard }) {
   const { data: alerts } = useSWR<TeamAlerts>("/team/alerts", fetcher, live(30_000));
   return (
     <>
-      <Tiles>
+      <Tiles five>
         <Stat label="New leads today" value={d.leadsToday} hint={`${d.leadsYesterday} yesterday`} href="/leads" />
         <Stat label="Customers waiting" value={d.waiting} tone={d.waiting ? "yellow" : "default"} hint={d.unassigned ? `${d.unassigned} leads without an agent` : "Every lead has an agent"} href="/customers/followups" />
         <Stat label="Follow-ups today" value={d.due + d.overdue} tone={d.overdue ? "red" : "default"} hint={d.overdue ? `${d.overdue} overdue` : "None overdue"} href="/customers/followups" />
         <Stat label="Close to win" value={d.closing} hint={`${d.wonThisMonth} won this month`} href="/customers/pipeline" />
+        <AiTile />
       </Tiles>
-      <AiCard />
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <TeamNow />

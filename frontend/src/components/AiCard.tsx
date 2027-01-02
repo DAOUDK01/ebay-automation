@@ -4,7 +4,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { confirmDialog } from "@/components/confirm";
 import { toast } from "@/components/toast";
-import { Alert, Card, cx, SkeletonText } from "@/components/ui";
+import { Alert, Card, cx, SkeletonText, Stat } from "@/components/ui";
 import { api, fetcher } from "@/lib/api";
 import { live } from "@/lib/live";
 import { WORK_MODELS } from "@/lib/models";
@@ -41,9 +41,26 @@ const money = (n: number) => (n > 0 && n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`)
 const count = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "answer" : "answers"}`;
 const cheapest = WORK_MODELS[0];
 
+const useAi = () => useSWR<AiOverview>("/dashboard/ai", fetcher, live(60_000));
+
+/** On the dashboard: this month's cost. The rest is on its own page. */
+export function AiTile() {
+  const { data, error } = useAi();
+  const full = data?.budgets.filter((b) => b.usd >= b.budgetUsd).length ?? 0;
+  return (
+    <Stat
+      label="AI usage this month"
+      value={data ? money(data.totalUsd) : "—"}
+      tone={full ? "red" : "default"}
+      hint={data ? (full ? `${full} monthly ${full === 1 ? "limit" : "limits"} reached` : count(data.calls)) : error ? "Couldn't load" : "Loading…"}
+      href="/dashboard/ai"
+    />
+  );
+}
+
 /** What the AI costs, and which model does which job (admins). */
 export function AiCard() {
-  const { data, error, mutate } = useSWR<AiOverview>("/dashboard/ai", fetcher, live(60_000));
+  const { data, error, mutate } = useAi();
   const [busy, setBusy] = useState<string | null>(null);
 
   async function choose(j: Job, id: string) {

@@ -15,6 +15,7 @@ import { AUTH_COOKIE, signSession } from "../src/middleware/auth";
 import { User } from "../src/models/User";
 import { Attendance, TeamSettings } from "../src/team/models";
 import { kindOf } from "../src/team/promise";
+import { codeProblem, signature } from "../src/team/codes";
 import { noteReply, WatiOperator, WatiPromise, WatiReply } from "../src/team/wati";
 
 let mongo: MongoMemoryServer;
@@ -237,4 +238,62 @@ test("check-in remembers the device; the settings are saved; members don't see t
   assert.equal(JSON.stringify(json).includes('"record"'), false);
   assert.equal((await call("/team", "GET", undefined, sara)).status, 403);
   assert.equal((await call("/team?day=2026-12-01")).json.wati, null);
+});
+
+test("a code word at the end of a message, as people really type it", () => {
+  const is = (text: string, code = "AT") => signature(text, [code])?.code === code;
+  for (const t of ["500 AED AT", "500 AED At", "500 AED\nat", "Available. at", "Yes -AT", "yes - at", "500 AED A.T", "500 AED A T", "500 AED AT.", "*500 AED* AT 🙏", "AT", "ہاں دستیاب ہے AT", "price 500 (AT)"]) assert.ok(is(t), t);
+  for (const t of ["what are you looking at", "the FORMAT", "WHAT", "500 AED", "", "AT 500 AED", "AT&T phone", "that's a t"]) assert.ok(!is(t), t);
+  assert.ok(is("500 aed bk", "BK"), "no word: small letters are fine");
+  assert.equal(signature("Thank you AT", ["BK", "AT"])?.rest, "Thank you");
+  for (const c of ["A", "12", "OK", "pm", "-", "abcdefghijklm"]) assert.ok(codeProblem(c), c);
+  for (const c of ["AT", "A.T", "ATA", "BK1"]) assert.equal(codeProblem(c), "", c);
+});
+
+test("two people on one WATI login: the code word decides who is active", async () => {
+  const people = (await call("/users")).json.users;
+  const aliId = people.find((u: any) => u.name === "Ali").id;
+  const set = (id: string, codes: string[]) => call(`/users/${id}`, "PATCH", { codes });
+  const aliRow = async () => (await call("/team")).json.shifts.flatMap((s: any) => s.people).find((p: any) => p.id === aliId)?.wati;
+  await User.updateOne({ _id: aliId }, { $set: { shift: "morning", shiftSince: ago(60 * 24 * 90) } });
+  await customer([400]);
+  await checkedIn(120);
+  // sent before anybody had a code: read again once they have one
+  await reply("500 AED AL", 30);
+  await reply("available SR", 90);
+  assert.equal((await set(aliId, ["AL"])).status, 200);
+  assert.equal((await row()).replies, 1, "Ali's is no longer Sara's");
+  assert.equal((await set(saraId, ["SR"])).status, 200);
+  assert.equal((await set(saraId, ["al"])).status, 409, "taken");
+  assert.equal((await set(saraId, ["OK"])).status, 400);
+  let w = await row();
+  assert.equal(w.state, "idle", "Ali's reply on her login isn't hers");
+  assert.ok(Math.abs(+new Date(w.lastReplyAt) - +ago(90)) < 5000);
+  assert.ok(Math.abs(+new Date((await aliRow()).lastReplyAt) - +ago(30)) < 5000);
+  // nobody signed: it counts for nobody, and the admin sees it
+  await reply("sorry not available", 3);
+  await noteReply(uid(), { waId: PHONE, operator: "Sara", text: "", type: "image", at: ago(2) });
+  w = await row();
+  assert.equal(w.state, "idle");
+  assert.deepEqual(w.board.unsigned, [{ name: "Sara", count: 1 }]);
+  // a promise is the signer's, and only they can close it
+  await reply("We will let you know. AL", 1);
+  const [p] = await promises();
+  assert.equal(p.by, "Ali");
+  assert.equal(p.memberId, aliId);
+  assert.equal((await call(`/team/promises/${p.id}/done`, "POST", {}, sara)).status, 404);
+  assert.equal((await call(`/team/promises/${p.id}/done`, "POST", {}, ali)).status, 200);
+  await reply("200 AED SR", 1);
+  assert.equal((await row()).state, "working");
+  // through the webhook: the customer's log names the signer too
+  await call("/wati/webhook/k1", "POST", { eventType: "sessionMessageSent", waId: PHONE, operatorName: "Sara", text: "sent the invoice AL", timestamp: String(Math.floor(Date.now() / 1000)) });
+  let by: string[] = [];
+  for (let i = 0; i < 40 && !by.includes("Ali"); i++) {
+    await new Promise((ok) => setTimeout(ok, 50));
+    by = ((await Customer.findOne({ phoneKey: PHONE }).lean()) as any).activities.map((a: any) => a.by);
+  }
+  assert.ok(by.includes("Ali") && !by.includes("Sara"), by.join());
+  await set(aliId, []);
+  await set(saraId, []);
+  await User.updateOne({ _id: aliId }, { $set: { shift: null } });
 });

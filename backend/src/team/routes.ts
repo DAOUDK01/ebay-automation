@@ -99,7 +99,7 @@ export function teamRouter() {
   // ------------------------------------------------------------- everybody, about themselves
   async function mine(req: any) {
     const now = new Date();
-    const [u, s] = await Promise.all([User.findById(req.member.id).select("shift shiftSince offDays").lean(), settingsOf(req.userId)]);
+    const [u, s] = await Promise.all([User.findById(req.member.id).select("shift shiftSince offDays watiCodes").lean(), settingsOf(req.userId)]);
     const shift = shiftOf(u);
     const o = shift ? shiftNow(now, s[shift]) : null;
     // one query: read apart, a click in between could show the same record both open and closed
@@ -109,7 +109,7 @@ export function teamRouter() {
     const goOn = canGoOn(a, shift, o, now);
     // checked in, then taken out of the shift: they can still check out
     const at = a ? { key: a.shift, startsAt: a.startsAt, endsAt: a.endsAt } : o && { key: shift, startsAt: o.startsAt, endsAt: o.endsAt };
-    return { now, s, u, shift, o, a, open, goOn, json: { shift: at, ...(at ? { ...view((a ?? o) as Occurrence, a, now, s, u?.shiftSince, isOff(u, (a ?? o)!.day)), next: goOn ? shift : null } : {}) } };
+    return { now, s, u, shift, o, a, open, goOn, json: { codes: [...(u?.watiCodes ?? [])], shift: at, ...(at ? { ...view((a ?? o) as Occurrence, a, now, s, u?.shiftSince, isOff(u, (a ?? o)!.day)), next: goOn ? shift : null } : {}) } };
   }
   r.get("/me", async (req, res) => {
     res.json((await mine(req)).json);
@@ -182,7 +182,7 @@ export function teamRouter() {
     const day = date.optional().safeParse(req.query.day || undefined);
     if (!day.success) throw new HttpError(400, "day: use a date like 2026-12-31");
     const [people, s] = await Promise.all([everyone(req.userId!), settingsOf(req.userId!)]);
-    const person = (u: any) => ({ id: String(u._id), name: u.name || u.email, email: u.email, admin: isAdmin(u), on: u.active !== false, shift: shiftOf(u), daysOff: daysOffOn(u, dayOf(now)) });
+    const person = (u: any) => ({ id: String(u._id), name: u.name || u.email, email: u.email, codes: [...(u.watiCodes ?? [])], admin: isAdmin(u), on: u.active !== false, shift: shiftOf(u), daysOff: daysOffOn(u, dayOf(now)) });
 
     const occ = Object.fromEntries(SHIFTS.map((k) => [k, day.data ? shiftOn(day.data, s[k]) : shiftNow(now, s[k])])) as Record<ShiftKey, Occurrence>;
     const records: any[] = await Attendance.find({

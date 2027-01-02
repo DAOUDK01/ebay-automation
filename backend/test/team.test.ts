@@ -100,7 +100,7 @@ test("only an admin places people, and only their own", async () => {
   const b = (await call("/team")).json;
   assert.deepEqual(b.shifts.map((s: any) => [s.key, s.start, s.end, s.people.length]), [["morning", "09:00", "17:00", 0], ["evening", "17:00", "02:00", 0]]);
   assert.deepEqual(b.unplaced.map((p: any) => p.name), ["Boss", "Sara"]);
-  assert.deepEqual((await call("/team/me", "GET", undefined, sara)).json, { shift: null });
+  assert.deepEqual((await call("/team/me", "GET", undefined, sara)).json, { codes: [], shift: null });
   assert.equal((await call("/team/me/check-in", "POST", {}, sara)).status, 400);
   assert.equal((await call(`/team/members/${saraId}`, "PUT", { shift: "morning" }, sara)).status, 403);
   assert.equal((await call("/team", "GET", undefined, sara)).status, 403);

@@ -71,6 +71,8 @@ export interface TeamPerson {
   id: string;
   name: string;
   email: string;
+  /** what they end their WATI messages with */
+  codes: string[];
   admin: boolean;
   /** false: the login is turned off */
   on: boolean;
@@ -100,6 +102,8 @@ export interface TeamBoard {
     lastReplyAt: string | null;
     /** WATI names that answer customers and belong to no login */
     strangers: { name: string; lastReplyAt: string }[];
+    /** written on a shared WATI login in the last day without a code word: nobody's */
+    unsigned: { name: string; count: number }[];
     unassigned: { unread: number; waiting: number } | null;
     unread: number;
     waiting: number;
@@ -109,7 +113,7 @@ export interface TeamBoard {
   shifts: Shift[];
   unplaced: TeamPerson[];
 }
-export type MyShift = { shift: null } | ({ shift: { key: ShiftKey; startsAt: string; endsAt: string }; /** the shift they can go on in, without checking out first */ next: ShiftKey | null } & Attendance);
+export type MyShift = { codes: string[] } & ({ shift: null } | ({ shift: { key: ShiftKey; startsAt: string; endsAt: string }; /** the shift they can go on in, without checking out first */ next: ShiftKey | null } & Attendance));
 
 export interface TeamAlert {
   id: string;

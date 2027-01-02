@@ -97,6 +97,7 @@ export default function UsersPage() {
                         {u.name || u.email} {u.id === me?.id && <span className="font-normal text-slate-500">(you)</span>}
                       </div>
                       <div className="text-xs text-slate-500">{u.email}</div>
+                      {u.codes.length > 0 && <div className="text-xs text-slate-500">Code word in WATI: <span className="font-medium text-slate-800">{u.codes.join(", ")}</span></div>}
                     </td>
                     <td className="table-td">
                       <div className="flex flex-wrap gap-1">
@@ -156,6 +157,7 @@ function UserForm({ user, self, names, onDone, onCancel }: { user?: TeamUser; se
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [codes, setCodes] = useState(user?.codes.join(", ") ?? "");
   const [role, setRole] = useState<RoleKey>(user?.role ?? "wati");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -165,13 +167,14 @@ function UserForm({ user, self, names, onDone, onCancel }: { user?: TeamUser; se
     e.preventDefault();
     setBusy(true);
     setError("");
+    const list = codes.split(/[,;\n]/).map((c) => c.trim()).filter(Boolean);
     try {
       if (user) {
-        await api(`/users/${user.id}`, { method: "PATCH", body: { name, ...(fixed ? {} : { role }) } });
+        await api(`/users/${user.id}`, { method: "PATCH", body: { name, codes: list, ...(fixed ? {} : { role }) } });
         toast.success("Saved");
         onDone(null);
       } else {
-        const r = await api<{ user: TeamUser }>("/users", { body: { name, email, password, role } });
+        const r = await api<{ user: TeamUser }>("/users", { body: { name, email, password, role, codes: list } });
         onDone({ name: r.user.name, email: r.user.email, password });
       }
     } catch (err: any) {
@@ -203,6 +206,9 @@ function UserForm({ user, self, names, onDone, onCancel }: { user?: TeamUser; se
               </Field>
             </>
           )}
+          <Field label="Code word in WATI" hint="What they write at the end of every WATI message, like AT for Ataullah. Their work is then counted even on a shared WATI login. Several: separate them with a comma.">
+            <input className="input" maxLength={80} autoComplete="off" spellCheck={false} placeholder="AT" value={codes} onChange={(e) => setCodes(e.target.value)} />
+          </Field>
           <Field label="Role" hint={fixed ? (user?.main ? "The main account is always an admin." : "You can't change your own role.") : ROLES.find((r) => r.key === role)?.hint}>
             <select className="input" value={role} disabled={fixed} onChange={(e) => setRole(e.target.value as RoleKey)}>
               {ROLES.map((r) => (

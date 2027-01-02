@@ -172,6 +172,11 @@ export function CheckInCard({ user }: { user: User }) {
           )}
         </div>
       </div>
+      {my.codes.length > 0 && (
+        <p className="mt-4 border-t border-slate-900/5 pt-3 text-sm text-slate-600">
+          End every WATI message with <strong className="font-semibold text-slate-900">{my.codes.join(" or ")}</strong>, so your work is counted for you.
+        </p>
+      )}
       <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-900/5 pt-3 text-xs text-slate-500">
         <MapPin aria-hidden className="h-3.5 w-3.5 shrink-0" />
         {!working ? (

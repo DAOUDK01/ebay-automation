@@ -85,9 +85,14 @@ export default function TeamPage() {
           </Link>
         </p>
       )}
+      {w && w.unsigned.length > 0 && (
+        <p className="text-sm text-slate-500">
+          Messages without a code word on a shared WATI login, last 24 hours: {w.unsigned.map((x) => `${x.name} (${x.count})`).join(", ")}. They count for nobody, so remind the team to end every message with their code word.
+        </p>
+      )}
       {w && w.strangers.length > 0 && (
         <p className="text-sm text-slate-500">
-          Also answering in WATI, but no login has this name: {w.strangers.map((x) => `${x.name} (${timeAgo(x.lastReplyAt)})`).join(", ")}. Use the same name under{" "}
+          Also answering in WATI, but no login has this name: {w.strangers.map((x) => `${x.name} (${timeAgo(x.lastReplyAt)})`).join(", ")}. Use the same name, or give them a code word, under{" "}
           <Link href="/users" className="font-medium text-brand-700 hover:underline">
             Users
           </Link>{" "}
@@ -253,6 +258,7 @@ function Details({ p, s, live, onClose }: { p: Row; s: Shift; live: boolean; onC
             <div>
               <h3 className="font-medium text-slate-900">WATI</h3>
               <dl className="mt-2 space-y-2.5">
+                <Fact label="Code word" value={p.codes.join(", ") || "None"} />
                 <Fact label="Last reply" value={w.lastReplyAt ? timeAgo(w.lastReplyAt) : "None seen yet"} warn={w.state === "idle" || w.state === "unlinked"} />
                 <Fact label="Last chat opened from the Hub" value={w.lastOpenedAt ? `${timeAgo(w.lastOpenedAt)}${w.lastOpenedName ? `, ${w.lastOpenedName}` : ""}` : "—"} />
                 {w.lastCallAt && <Fact label="Last call" value={timeAgo(w.lastCallAt)} />}
@@ -263,7 +269,9 @@ function Details({ p, s, live, onClose }: { p: Row; s: Shift; live: boolean; onC
               </dl>
               <p className="mt-2.5 text-xs text-slate-500">
                 {w.state === "unlinked"
-                  ? `No WATI reply from ${p.name} was seen yet. Their name here and in WATI should be the same.`
+                  ? p.codes.length
+                    ? `No WATI message ending in ${p.codes.join(" or ")} was seen yet.`
+                    : `No WATI reply from ${p.name} was seen yet. If they share a WATI login, give them a code word under Users. Otherwise their name here and in WATI should be the same.`
                   : "WATI reports replies, not chats that are only opened there. Chats opened from the Hub and calls count too."}
               </p>
             </div>

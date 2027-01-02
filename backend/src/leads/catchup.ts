@@ -151,8 +151,8 @@ async function storeMissing(userId: Types.ObjectId, c: Contact, msgs: any[]) {
       const operator = agentOf(m);
       if (!operator) continue;
       const text = String(m.text ?? "");
-      await noteReply(userId, { waId: c.waId, operator, email: m.operatorEmail, text, type: String(m.type ?? "text"), conversationId: String(m.conversationId ?? ""), at });
-      await recordReply(userId, { waId: c.waId, operator, text, at });
+      const signer = await noteReply(userId, { waId: c.waId, operator, email: m.operatorEmail, text, type: String(m.type ?? "text"), conversationId: String(m.conversationId ?? ""), at });
+      await recordReply(userId, { waId: c.waId, operator: signer || operator, text, at });
       continue;
     }
     if (known.has(String(m.id))) continue;

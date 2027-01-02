@@ -4,6 +4,7 @@
  * WATI tells us about every reply and who sent it. It has no event or field for an agent opening a chat, for being
  * online, or for a chat's unread messages. So "active" goes by replies, chats opened from the Hub and calls, and
  * "unanswered" is what customers wrote since our last contact.
+ * Who replied: the code word at the end of the message (codes.ts), else the WATI login it was sent from.
  */
 import { createHash } from "node:crypto";
 import { Schema, model, type Types } from "mongoose";
@@ -16,6 +17,7 @@ import { deliveryState } from "../leads/catchup";
 import { Lead, LeadMessage, WatiSettings } from "../leads/models";
 import { logger } from "../lib/logger";
 import { oneAtATime } from "../lib/oneAtATime";
+import { signedBy, signersOf } from "./codes";
 import { kindOf } from "./promise";
 
 const MIN = 60_000;
@@ -23,6 +25,8 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 /** a promise older than this is history, not something to remind of */
 const PROMISE_DAYS = 30;
+/** who shares a WATI login goes by the code words of this long */
+const SIGNED_DAYS = 30;
 /** how far back customers' messages count as waiting for an answer here */
 export const UNANSWERED_DAYS = 7;
 
@@ -37,6 +41,10 @@ const replySchema = new Schema({
   kind: { type: String, enum: ["promise", "courtesy", "answer"], required: true },
   /** of a promise only: the customer's log keeps the rest */
   text: { type: String, default: "" },
+  /** its last letters, where the code word stands; "" = a picture or voice note */
+  end: { type: String },
+  /** whose code word it ends with; null = nobody's */
+  signedBy: { type: Schema.Types.ObjectId, default: null },
   at: { type: Date, required: true },
 });
 replySchema.index({ userId: 1, key: 1 }, { unique: true });
@@ -57,6 +65,7 @@ const promiseSchema = new Schema({
   text: { type: String, default: "" },
   operator: { type: String, default: "" },
   email: { type: String, default: "" },
+  signedBy: { type: Schema.Types.ObjectId, default: null },
   /** somebody said the customer has been answered another way */
   doneAt: { type: Date, default: null },
   doneBy: { type: String, default: "" },
@@ -95,23 +104,47 @@ async function upsert(run: () => PromiseLike<any>) {
   }
 }
 
-/** An agent answered in WATI. Never fails: the customer's record must be updated whatever happens here. */
-export async function noteReply(userId: Types.ObjectId, r: Reply) {
+/**
+ * An agent answered in WATI. Gives the name of whoever signed it with their code word, or "".
+ * Never fails: the customer's record must be updated whatever happens here.
+ */
+export async function noteReply(userId: Types.ObjectId, r: Reply): Promise<string> {
+  let by = "";
   try {
+    const signed = signedBy(r.text, await signersOf(userId));
+    by = signed?.person.name ?? "";
     const chat = phoneKey(r.waId);
-    if (!chat || r.at.getTime() < Date.now() - 90 * DAY) return;
+    if (!chat || r.at.getTime() < Date.now() - 90 * DAY) return by;
     const email = String(r.email ?? "").trim().toLowerCase().slice(0, 200);
     const key = `${chat}:${Math.floor(r.at.getTime() / 1000)}:${createHash("sha1").update(r.text).digest("hex").slice(0, 12)}`;
-    const kind = kindOf(r.text, r.type);
+    // "Thank you AT" is still only a courtesy
+    const kind = kindOf(signed ? signed.rest : r.text, r.type);
     const res = await upsert(() =>
-      WatiReply.updateOne({ userId, key }, { $setOnInsert: { chat, operator: r.operator, email, kind, text: kind === "promise" ? r.text.slice(0, 300) : "", at: r.at } }, { upsert: true }),
+      WatiReply.updateOne({ userId, key }, { $setOnInsert: { chat, operator: r.operator, email, at: r.at }, $set: { kind, text: kind === "promise" ? r.text.slice(0, 300) : "", end: r.text.trim().slice(-END), signedBy: signed?.person._id ?? null } }, { upsert: true }),
     );
-    if (!res.upsertedCount) return;
+    if (!res.upsertedCount && !res.modifiedCount) return by;
     await upsert(() => WatiOperator.updateOne({ userId, name: r.operator }, { $max: { lastReplyAt: r.at }, ...(email ? { $set: { email } } : {}) }, { upsert: true }));
     await settle(userId, chat, r.conversationId);
   } catch (e: any) {
     logger.warn(`WATI reply not counted for the team's activity: ${e?.message ?? e}`);
   }
+  return by;
+}
+const END = 40;
+
+/** Somebody's code word changed: whose the replies of the last weeks are. */
+export async function signAgain(userId: Types.ObjectId) {
+  const [people, replies]: [any[], any[]] = await Promise.all([
+    signersOf(userId),
+    WatiReply.find({ userId, at: { $gte: new Date(Date.now() - SIGNED_DAYS * DAY) }, end: { $gt: "" } }).select("end signedBy chat kind").lean(),
+  ]);
+  const changed = replies.flatMap((r) => {
+    const id = signedBy(r.end, people)?.person._id ?? null;
+    return String(id) === String(r.signedBy ?? null) ? [] : [{ r, id }];
+  });
+  if (!changed.length) return;
+  await WatiReply.bulkWrite(changed.map(({ r, id }) => ({ updateOne: { filter: { _id: r._id }, update: { $set: { signedBy: id as any } } } })));
+  for (const chat of new Set(changed.filter((x) => x.r.kind === "promise").map((x) => x.r.chat))) await settle(userId, chat);
 }
 
 /**
@@ -138,7 +171,7 @@ const settle = (userId: Types.ObjectId, chat: string, conversationId = "") =>
         { userId, chat },
         {
           $set: {
-            firstAt: first?.at ?? null, lastAt: last?.at ?? null, text: last?.text ?? "", operator: last?.operator ?? "", email: last?.email ?? "",
+            firstAt: first?.at ?? null, lastAt: last?.at ?? null, text: last?.text ?? "", operator: last?.operator ?? "", email: last?.email ?? "", signedBy: last?.signedBy ?? null,
             ...(conversationId ? { conversationId } : {}),
           },
         },
@@ -159,6 +192,35 @@ export function matcher(people: any[], team: string[]) {
   };
 }
 
+/**
+ * Whose a reply is. Signed: the signer's. Else the person's whose WATI login it is, unless they sign themselves and
+ * others sign on that login too: then nobody can tell.
+ */
+async function credits(userId: Types.ObjectId, people: any[], team: string[], now: Date) {
+  const rows: { _id: { operator: string; email: string; signedBy: unknown }; at: Date; today: number }[] = await WatiReply.aggregate([
+    { $match: { userId, at: { $gte: new Date(now.getTime() - SIGNED_DAYS * DAY) } } },
+    {
+      $group: {
+        _id: { operator: "$operator", email: "$email", signedBy: { $ifNull: ["$signedBy", null] } },
+        at: { $max: "$at" },
+        // written ones of the last day; a picture can't carry a code word
+        today: { $sum: { $cond: [{ $and: [{ $gte: ["$at", new Date(now.getTime() - DAY)] }, { $gt: ["$end", ""] }] }, 1, 0] } },
+      },
+    },
+  ]);
+  const byId = new Map(people.filter((u) => u.active !== false).map((u) => [String(u._id), u]));
+  const signers = new Map<string, Set<string>>();
+  for (const { _id: k } of rows) if (k.signedBy && byId.has(String(k.signedBy))) signers.set(k.operator, (signers.get(k.operator) ?? new Set()).add(String(k.signedBy)));
+  const own = matcher(people, team);
+  const of = (operator: string, email = "", signed: unknown = null): any | null => {
+    if (signed) return byId.get(String(signed)) ?? null;
+    const u = own(operator, email);
+    return u && (!u.watiCodes?.length || [...(signers.get(operator) ?? [])].every((id) => id === String(u._id))) ? u : null;
+  };
+  return { rows, of, own, signers };
+}
+type Credits = Awaited<ReturnType<typeof credits>>;
+
 export interface Owed {
   id: string;
   /** the login of who promised; null = no login has that WATI name */
@@ -177,7 +239,7 @@ export interface Owed {
 }
 
 /** Customers who were told "we will let you know" and heard nothing since, longest waiting first. */
-export async function owedTo(userId: Types.ObjectId, people: any[], afterHours: number, now: Date): Promise<Owed[]> {
+export async function owedTo(userId: Types.ObjectId, people: any[], afterHours: number, now: Date, known?: Credits): Promise<Owed[]> {
   const [rows, st]: [any[], any] = await Promise.all([
     WatiPromise.find({ userId, lastAt: { $gte: new Date(now.getTime() - PROMISE_DAYS * DAY) } }).sort({ firstAt: 1 }).limit(1000).lean(),
     WatiSettings.findOne({ userId }).select("team endpoint").lean(),
@@ -191,13 +253,13 @@ export async function owedTo(userId: Types.ObjectId, people: any[], afterHours: 
   const customer = new Map(customers.map((c) => [c.phoneKey, c]));
   const leadName = new Map(leads.map((l) => [phoneKey(l.waId), l.name]));
   const account = /\/(\d{4,})\/?$/.exec(st?.endpoint ?? "")?.[1];
-  const find = matcher(people, st?.team ?? []);
+  const { of } = known ?? (await credits(userId, people, st?.team ?? [], now));
   return rows.flatMap((r) => {
     const c = customer.get(r.chat);
     if (c?.stage === "lost") return [];
     // told on the phone, in the shop or by email
     if ((c?.activities ?? []).some((a: any) => ["call", "visit", "email"].includes(a.type) && a.at > r.lastAt)) return [];
-    const u = find(r.operator, r.email);
+    const u = of(r.operator, r.email, r.signedBy);
     const dueAt = new Date(r.lastAt.getTime() + afterHours * HOUR);
     return [
       {
@@ -215,7 +277,7 @@ export async function markDone(userId: Types.ObjectId, id: string, by: string, p
   if (!p) return false;
   if (memberId) {
     const st: any = await WatiSettings.findOne({ userId }).select("team").lean();
-    if (String(matcher(people, st?.team ?? [])(p.operator, p.email)?._id) !== memberId) return false;
+    if (String((await credits(userId, people, st?.team ?? [], new Date())).of(p.operator, p.email, p.signedBy)?._id) !== memberId) return false;
   }
   await WatiPromise.updateOne({ _id: p._id }, { $set: { doneAt: new Date(), doneBy: by } });
   await settle(userId, p.chat);
@@ -286,30 +348,39 @@ async function unanswered(userId: Types.ObjectId, now: Date) {
  */
 export async function watiBoard(userId: Types.ObjectId, people: any[], s: { idleAfterMin: number; promiseAfterHours: number }, at: Map<string, { a: any; active: boolean }>, now: Date) {
   const starts = [...at.values()].filter((x) => x.a).map((x) => x.a.periods[0].in.getTime());
-  const [st, operators, replies, calls, open, owed]: any[] = await Promise.all([
-    WatiSettings.findOne({ userId }).select("team lastReplyAt lastWebhookAt catchUp").lean(),
+  const st: any = await WatiSettings.findOne({ userId }).select("team lastReplyAt lastWebhookAt catchUp").lean();
+  const credit = await credits(userId, people, st?.team ?? [], now);
+  const [operators, replies, calls, open, owed]: any[] = await Promise.all([
     WatiOperator.find({ userId }).lean(),
-    starts.length ? WatiReply.find({ userId, at: { $gte: new Date(Math.min(...starts)) } }).select("operator email chat at").lean() : [],
+    starts.length ? WatiReply.find({ userId, at: { $gte: new Date(Math.min(...starts)) } }).select("operator email signedBy chat at").lean() : [],
     Call.find({ userId, createdAt: { $gte: new Date(now.getTime() - DAY) }, $or: [{ direction: "out" }, { answeredAt: { $ne: null } }] }).select("agent createdAt answeredAt endedAt status").lean(),
     unanswered(userId, now),
-    owedTo(userId, people, s.promiseAfterHours, now),
+    owedTo(userId, people, s.promiseAfterHours, now, credit),
   ]);
-  const find = matcher(people, st?.team ?? []);
   // no reply from anybody for a day, or messages the webhook missed: silence says nothing about a person then
   const connected = !!st?.lastReplyAt && now.getTime() - st.lastReplyAt.getTime() < DAY && deliveryState(st, now.getTime()) !== "missed";
 
   const last = new Map<string, { at: Date }>();
   const strangers: { name: string; lastReplyAt: Date }[] = [];
-  for (const o of operators) {
-    const u = find(o.name, o.email);
-    if (u) byMember(last, String(u._id), { at: o.lastReplyAt });
-    else if (o.lastReplyAt && now.getTime() - o.lastReplyAt.getTime() < UNANSWERED_DAYS * DAY) strangers.push({ name: o.name, lastReplyAt: o.lastReplyAt });
+  for (const { _id: k, at } of credit.rows) {
+    const u = credit.of(k.operator, k.email, k.signedBy);
+    if (u) byMember(last, String(u._id), { at });
   }
+  const recent = new Set(credit.rows.map((r) => r._id.operator));
+  for (const o of operators) {
+    const u = credit.own(o.name, o.email);
+    // their last reply is older than what was just counted
+    if (u && !recent.has(o.name) && o.lastReplyAt) byMember(last, String(u._id), { at: o.lastReplyAt });
+    else if (!u && !credit.signers.has(o.name) && o.lastReplyAt && now.getTime() - o.lastReplyAt.getTime() < UNANSWERED_DAYS * DAY) strangers.push({ name: o.name, lastReplyAt: o.lastReplyAt });
+  }
+  /** written in the last day on a shared login, without a code word */
+  const unsigned = new Map<string, number>();
+  for (const { _id: k, today } of credit.rows) if (!k.signedBy && today && credit.signers.has(k.operator) && !credit.of(k.operator, k.email)) unsigned.set(k.operator, (unsigned.get(k.operator) ?? 0) + today);
   const own = new Map<string, any[]>();
   const known = new Map<string, string>(); // names repeat in every reply
   for (const r of replies) {
-    const k = `${r.operator}|${r.email}`;
-    if (!known.has(k)) known.set(k, String(find(r.operator, r.email)?._id ?? ""));
+    const k = `${r.operator}|${r.email}|${r.signedBy ?? ""}`;
+    if (!known.has(k)) known.set(k, String(credit.of(r.operator, r.email, r.signedBy)?._id ?? ""));
     const id = known.get(k)!;
     if (id) own.set(id, [...(own.get(id) ?? []), r]);
   }
@@ -354,7 +425,7 @@ export async function watiBoard(userId: Types.ObjectId, people: any[], s: { idle
   return {
     views,
     summary: {
-      connected, lastReplyAt: (st?.lastReplyAt ?? null) as Date | null, strangers, unassigned: nobody ? { unread: nobody.unread, waiting: nobody.waiting } : null,
+      connected, lastReplyAt: (st?.lastReplyAt ?? null) as Date | null, strangers, unsigned: [...unsigned].map(([name, count]) => ({ name, count })), unassigned: nobody ? { unread: nobody.unread, waiting: nobody.waiting } : null,
       unread: all.reduce((n, x) => n + x.unread, 0), waiting: all.reduce((n, x) => n + x.waiting, 0),
       promised: owed.length, promisedDue: owed.filter((x: Owed) => x.due).length,
     },

@@ -1,6 +1,7 @@
 /** The people who can sign in to this business. Admins only (lib/access.ts lets nobody else in). */
 import bcrypt from "bcryptjs";
 import { Router } from "express";
+import { Types } from "mongoose";
 import { z } from "zod";
 import { PhoneSettings } from "../calls/models";
 import { isAdmin, ROLES } from "../lib/access";
@@ -8,6 +9,8 @@ import { WatiSettings } from "../leads/models";
 import { setSessionCookie } from "../middleware/auth";
 import { HttpError, parseBody } from "../middleware/error";
 import { User } from "../models/User";
+import { codeKey, codeProblem } from "../team/codes";
+import { signAgain } from "../team/wati";
 
 const router = Router();
 
@@ -15,10 +18,20 @@ const name = z.string().trim().min(1, "enter a name").max(60);
 const password = z.string().min(8, "at least 8 characters").max(72, "at most 72 characters");
 const role = z.enum(ROLES);
 
+/** what they end their WATI messages with */
+const codes = z
+  .array(z.string().trim().max(20).superRefine((c, ctx) => {
+    const wrong = codeProblem(c);
+    if (wrong) ctx.addIssue({ code: "custom", message: wrong });
+  }))
+  .max(5, "at most 5 code words")
+  .transform((list) => list.filter((c, i) => list.findIndex((x) => codeKey(x) === codeKey(c)) === i));
+
 const publicPerson = (u: any) => ({
   id: String(u._id),
   email: u.email,
   name: u.name,
+  codes: [...(u.watiCodes ?? [])],
   role: isAdmin(u) ? "admin" : "wati",
   /** the first account: always an admin, can't be turned off */
   main: !u.ownerId,
@@ -33,6 +46,13 @@ export const everyone = (businessId: string) => User.find({ $or: [{ _id: busines
 async function nameFree(businessId: string, wanted: string, except?: string) {
   const same = (await everyone(businessId)).find((u) => u.name.trim().toLowerCase() === wanted.toLowerCase() && String(u._id) !== except);
   if (same) throw new HttpError(409, `${same.email} already uses the name ${same.name}`);
+}
+
+async function codesFree(businessId: string, wanted: string[], except?: string) {
+  for (const u of await everyone(businessId)) {
+    const same = String(u._id) !== except && wanted.find((c) => u.watiCodes?.some((x) => codeKey(x) === codeKey(c)));
+    if (same) throw new HttpError(409, `${u.name || u.email} already uses the code word ${same}`);
+  }
 }
 
 /** Names the team works under already: a login with the same name keeps their history and phone line. */
@@ -59,23 +79,26 @@ router.get("/", async (req, res) => {
 });
 
 router.post("/", async (req, res) => {
-  const b = parseBody(z.object({ name, email: z.string().trim().email(), password, role }), req.body);
+  const b = parseBody(z.object({ name, email: z.string().trim().email(), password, role, codes: codes.default([]) }), req.body);
   if (await User.exists({ email: b.email.toLowerCase() })) throw new HttpError(409, "This email already has a login");
   await nameFree(req.userId!, b.name);
+  await codesFree(req.userId!, b.codes);
   const user = await User.create({
     ownerId: req.userId,
     role: b.role,
     name: await asTeamWrites(req.userId!, b.name),
     email: b.email,
+    watiCodes: b.codes,
     // versions of this software from before roles only read passwordHash: they must not let members in as owners
     passwordHash: "-",
     memberPasswordHash: await bcrypt.hash(b.password, 12),
   });
+  if (b.codes.length) await signAgain(new Types.ObjectId(req.userId!));
   res.status(201).json({ user: publicPerson(user) });
 });
 
 router.patch("/:id", async (req, res) => {
-  const b = parseBody(z.object({ name, role, active: z.boolean() }).partial(), req.body);
+  const b = parseBody(z.object({ name, role, active: z.boolean(), codes }).partial(), req.body);
   const u = await personOf(req.userId!, req.params.id);
   const limits = (b.role !== undefined && b.role !== "admin") || b.active === false;
   if (limits && !u.ownerId) throw new HttpError(400, "The main account always stays an admin");
@@ -83,6 +106,10 @@ router.patch("/:id", async (req, res) => {
   if (b.name !== undefined) {
     await nameFree(req.userId!, b.name, String(u._id));
     u.name = await asTeamWrites(req.userId!, b.name);
+  }
+  if (b.codes) {
+    await codesFree(req.userId!, b.codes, String(u._id));
+    u.watiCodes = b.codes as any;
   }
   if (b.role !== undefined && u.ownerId) u.role = b.role;
   if (b.active !== undefined) {
@@ -98,6 +125,7 @@ router.patch("/:id", async (req, res) => {
     u.active = b.active;
   }
   await u.save();
+  if (b.codes || (b.active !== undefined && u.watiCodes?.length)) await signAgain(new Types.ObjectId(req.userId!));
   res.json({ user: publicPerson(u) });
 });
 
