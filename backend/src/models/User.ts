@@ -1,5 +1,8 @@
 import { Schema, model, InferSchemaType } from "mongoose";
 
+/** where a device last was while they were checked in. `error`: since `errorAt` it can't tell any more, and the place is older */
+const spot = new Schema({ lat: Number, lng: Number, accuracy: Number, at: Date, error: String, errorAt: Date }, { _id: false });
+
 const userSchema = new Schema(
   {
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
@@ -26,6 +29,8 @@ const userSchema = new Schema(
     teamAlertsSeenAt: { type: Date, default: null },
     /** what they end their WATI messages with, so a shared WATI login doesn't matter (team/codes.ts) */
     watiCodes: { type: [String], default: undefined },
+    /** only the newest place of each, no trail */
+    places: { type: new Schema({ phone: { type: spot, default: undefined }, computer: { type: spot, default: undefined } }, { _id: false }), default: undefined },
     /** the last WATI chat they opened from the Hub, and whose it was */
     watiOpenedAt: { type: Date, default: null },
     watiOpenedName: { type: String, default: "" },

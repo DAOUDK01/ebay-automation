@@ -25,6 +25,7 @@ GET   /team/me
 POST  /team/me/check-in
 POST  /team/me/check-out
 POST  /team/me/place
+POST  /team/me/location
 POST  /team/me/seen
 POST  /team/me/opened
 GET   /team/promises

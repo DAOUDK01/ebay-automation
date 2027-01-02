@@ -12,6 +12,9 @@ export interface Place {
   at: string;
 }
 export type PlaceError = "denied" | "unavailable";
+/** the newest place of a device; `error`: since `errorAt` it can't tell any more, and the place, if any, is older */
+export type LastPlace = Partial<Place> & { error?: PlaceError; errorAt?: string };
+export type Places = { phone?: LastPlace; computer?: LastPlace };
 export interface Period {
   in: string;
   out: string | null;
@@ -87,7 +90,7 @@ export interface Shift {
   day: string;
   startsAt: string;
   endsAt: string;
-  people: (TeamPerson & Attendance & { /** null on a past day */ wati: WatiActivity | null })[];
+  people: (TeamPerson & Attendance & { /** null on a past day */ wati: WatiActivity | null; places: Places | null })[];
 }
 export interface TeamBoard {
   today: string;
@@ -113,7 +116,7 @@ export interface TeamBoard {
   shifts: Shift[];
   unplaced: TeamPerson[];
 }
-export type MyShift = { codes: string[] } & ({ shift: null } | ({ shift: { key: ShiftKey; startsAt: string; endsAt: string }; /** the shift they can go on in, without checking out first */ next: ShiftKey | null } & Attendance));
+export type MyShift = { codes: string[] } & ({ shift: null } | ({ shift: { key: ShiftKey; startsAt: string; endsAt: string }; /** the shift they can go on in, without checking out first */ next: ShiftKey | null; places: Places } & Attendance));
 
 export interface TeamAlert {
   id: string;

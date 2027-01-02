@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Moon, Sun, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
-import { Led, looksOf, ORDER, PlaceText, quietMin } from "@/components/team/bits";
+import { LastPlaceText, Led, looksOf, ORDER, PlaceText, quietMin } from "@/components/team/bits";
 import { Alert, Button, Card, cx, Loading, Stat } from "@/components/ui";
 import { fetcher, timeAgo } from "@/lib/api";
 import { live } from "@/lib/live";
@@ -254,6 +254,22 @@ function Details({ p, s, live, onClose }: { p: Row; s: Shift; live: boolean; onC
             <Fact label="Late" value={p.lateMin ? duration(p.lateMin) : p.checkInAt ? "No" : "—"} />
             {live && p.status === "active" && p.lastSeenAt && <Fact label="Last used the Hub" value={quiet < 3 ? "Just now" : timeAgo(p.lastSeenAt)} warn={quiet >= 15} />}
           </dl>
+          {p.places && (
+            <div>
+              <h3 className="font-medium text-slate-900">Location</h3>
+              <dl className="mt-2 space-y-2.5">
+                {(["phone", "computer"] as const).map((k) => (
+                  <div key={k} className="flex justify-between gap-4">
+                    <dt className="text-slate-500">{k === "phone" ? "Phone" : "Computer"}</dt>
+                    <dd className="font-medium">
+                      <LastPlaceText p={p.places![k]} working={p.status === "active"} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-2.5 text-xs text-slate-500">Sent about every 5 minutes while they are checked in and the app or website is open. A computer without GPS can be off by a few kilometres.</p>
+            </div>
+          )}
           {w && (
             <div>
               <h3 className="font-medium text-slate-900">WATI</h3>

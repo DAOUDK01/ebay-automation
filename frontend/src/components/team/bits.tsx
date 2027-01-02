@@ -1,6 +1,7 @@
 import { ExternalLink } from "lucide-react";
 import { cx } from "@/components/ui";
-import { clock, dayLabel, duration, RESULT, type AttendanceSummary, type Period, type Place, type PlaceError, type ShiftStatus, type WatiActivity } from "@/lib/team";
+import { timeAgo } from "@/lib/api";
+import { clock, dayLabel, duration, RESULT, type AttendanceSummary, type LastPlace, type Period, type Place, type PlaceError, type ShiftStatus, type WatiActivity } from "@/lib/team";
 
 export const STATUS: Record<ShiftStatus, { label: string; led: string; text: string; /** behind the name on their card */ shade: string }> = {
   active: { label: "Active", led: "text-emerald-500", text: "text-emerald-700", shade: "bg-emerald-50 border-emerald-200" },
@@ -52,6 +53,23 @@ export function PlaceText({ place, error, since }: { place?: Place | null; error
       </span>
     );
   return <span className={error ? "text-amber-700" : "text-slate-500"}>{error === "denied" ? "Didn't allow location" : error ? "Location not found" : "Not shared"}</span>;
+}
+
+/** where a device is now, or last was, while they were checked in */
+export function LastPlaceText({ p, working }: { p?: LastPlace; working: boolean }) {
+  if (!p) return <span className="text-slate-500">Not shared yet</span>;
+  const old = !!p.at && Date.now() - Date.parse(p.at) > 20 * 60_000;
+  return (
+    <span className="text-right">
+      {p.at && (
+        <>
+          <PlaceLink place={p as Place} />
+          <span className={cx("block text-xs", working && old ? "text-amber-700" : "text-slate-500")}>{timeAgo(p.at)}</span>
+        </>
+      )}
+      {p.error && <span className="block text-xs text-amber-700">{p.error === "denied" ? "Location blocked" : "Location not found"}, {timeAgo(p.errorAt)}</span>}
+    </span>
+  );
 }
 
 /** one small bar per day, oldest first */

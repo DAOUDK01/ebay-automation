@@ -155,7 +155,7 @@ test("a member may use these routes and no others; without a login none", async 
     "POST /leads", "POST /leads/:id/recheck",
     "POST /master/bulk", "POST /master/listings/:id/:id/details", "POST /master/research",
     "POST /quotes", "POST /quotes/:id/duplicate", "POST /quotes/:id/invoice", "POST /quotes/:id/paid",
-    "POST /team/me/check-in", "POST /team/me/check-out", "POST /team/me/opened", "POST /team/me/place", "POST /team/me/seen", "POST /team/promises/:id/done",
+    "POST /team/me/check-in", "POST /team/me/check-out", "POST /team/me/location", "POST /team/me/opened", "POST /team/me/place", "POST /team/me/seen", "POST /team/promises/:id/done",
   ]);
   // the same page under another spelling
   for (const p of ["/customers/export.csv", "/Customers/Report", "/customers/report/", "/customers/%72eport", "//users", "/users/"]) {

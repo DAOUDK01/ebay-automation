@@ -67,6 +67,8 @@ async function startWork(businessId: string, memberId: string, open: any[], shif
   }
 }
 
+const deviceOf = (req: any): "phone" | "computer" => (/Mobi|Android|iPhone|iPad/i.test(req.get("user-agent") ?? "") ? "phone" : "computer");
+
 /** what the browser found; the numbers are only shown, never trusted for anything */
 const placeBody = z.union([
   z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracy: z.number().min(0).max(100_000_000) }),
@@ -99,7 +101,7 @@ export function teamRouter() {
   // ------------------------------------------------------------- everybody, about themselves
   async function mine(req: any) {
     const now = new Date();
-    const [u, s] = await Promise.all([User.findById(req.member.id).select("shift shiftSince offDays watiCodes").lean(), settingsOf(req.userId)]);
+    const [u, s] = await Promise.all([User.findById(req.member.id).select("shift shiftSince offDays watiCodes places").lean(), settingsOf(req.userId)]);
     const shift = shiftOf(u);
     const o = shift ? shiftNow(now, s[shift]) : null;
     // one query: read apart, a click in between could show the same record both open and closed
@@ -109,7 +111,7 @@ export function teamRouter() {
     const goOn = canGoOn(a, shift, o, now);
     // checked in, then taken out of the shift: they can still check out
     const at = a ? { key: a.shift, startsAt: a.startsAt, endsAt: a.endsAt } : o && { key: shift, startsAt: o.startsAt, endsAt: o.endsAt };
-    return { now, s, u, shift, o, a, open, goOn, json: { codes: [...(u?.watiCodes ?? [])], shift: at, ...(at ? { ...view((a ?? o) as Occurrence, a, now, s, u?.shiftSince, isOff(u, (a ?? o)!.day)), next: goOn ? shift : null } : {}) } };
+    return { now, s, u, shift, o, a, open, goOn, json: { codes: [...(u?.watiCodes ?? [])], shift: at, ...(at ? { ...view((a ?? o) as Occurrence, a, now, s, u?.shiftSince, isOff(u, (a ?? o)!.day)), next: goOn ? shift : null, places: u?.places ?? {} } : {}) } };
   }
   r.get("/me", async (req, res) => {
     res.json((await mine(req)).json);
@@ -118,7 +120,7 @@ export function teamRouter() {
   r.post("/me/check-in", async (req, res) => {
     const { now, s, u, shift, o, a, open, goOn } = await mine(req);
     if (!shift || !o) throw new HttpError(400, "You aren't in a shift yet. Ask an admin to add you.");
-    const device = /Mobi|Android|iPhone|iPad/i.test(req.get("user-agent") ?? "") ? "phone" : "computer";
+    const device = deviceOf(req);
     if (goOn || !(a && isWorking(a, now))) await startWork(req.userId!, req.member!.id, open, shift, o, now, s, u?.shiftSince, isOff(u, o.day), device);
     res.json((await mine(req)).json);
   });
@@ -128,6 +130,21 @@ export function teamRouter() {
     const working = (await openOf(req.member!.id)).filter((a) => isWorking(a, now));
     for (const a of working) await close(a, now);
     res.json({ ...(await mine(req)).json, closedAt: working.length ? now : null });
+  });
+
+  /** the newest place of the device they use; kept only while they are at work */
+  const keepPlace = (req: any, b: z.infer<typeof placeBody>, now: Date) => {
+    const key = `places.${deviceOf(req)}`;
+    return User.updateOne({ _id: req.member.id }, { $set: "error" in b ? { [`${key}.error`]: b.error, [`${key}.errorAt`]: now } : { [key]: { ...b, at: now } } });
+  };
+
+  /** Every few minutes while checked in, from the website and the app. 409 tells them to stop. */
+  r.post("/me/location", async (req, res) => {
+    const b = parseBody(placeBody, req.body);
+    const now = new Date();
+    if (!(await openOf(req.member!.id)).some((x) => isWorking(x, now))) throw new HttpError(409, "You aren't checked in");
+    await keepPlace(req, b, now);
+    res.json({ ok: true });
   });
 
   /** Sent just after a check-in, once the browser has found them. A place that is saved stays: it says where they checked in. */
@@ -142,6 +159,7 @@ export function teamRouter() {
       { $set: set, ...("error" in b ? {} : { $unset: { "periods.$[p].placeError": "" } }) },
       { arrayFilters: [{ "p.in": a.openSince, "p.place": null }] },
     );
+    await keepPlace(req, b, now);
     res.json((await mine(req)).json);
   });
 
@@ -219,7 +237,7 @@ export function teamRouter() {
     res.json({
       today: dayOf(now), now, lateAfterMin: s.lateAfterMin, idleAfterMin: s.idleAfterMin, promiseAfterHours: s.promiseAfterHours,
       wati: wati?.summary ?? null,
-      shifts: shifts.map((x) => ({ ...x, people: x.people.map(({ record: _, ...p }) => ({ ...p, wati: wati?.views.get(p.id) ?? null })) })),
+      shifts: shifts.map((x) => ({ ...x, people: x.people.map(({ record: _, ...p }) => ({ ...p, places: day.data ? null : (people.find((u: any) => String(u._id) === p.id)?.places ?? {}), wati: wati?.views.get(p.id) ?? null })) })),
       unplaced: people.filter((u: any) => !shiftOf(u) && u.active !== false).map(person),
     });
   });

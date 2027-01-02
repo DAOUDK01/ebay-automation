@@ -10,7 +10,7 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../src/app";
 import { AUTH_COOKIE, signSession } from "../src/middleware/auth";
 import { User } from "../src/models/User";
-import { Attendance } from "../src/team/models";
+import { Attendance, TeamSettings } from "../src/team/models";
 import { DEFAULT_TIMES, isWorking, minutesLate, minutesWorked, shiftNow, shiftOn, statusOf } from "../src/team/shifts";
 
 /** a time in Pakistan */
@@ -251,4 +251,31 @@ test("a login that is turned off leaves the board", async () => {
   await call(`/team/members/${saraId}`, "PUT", { shift: null });
   await call(`/team/members/${saraId}`, "PUT", { shift: "morning" });
   assert.ok(+(await User.findById(saraId).lean())!.shiftSince! >= +u.onSince!, "putting them back doesn't reach past the time it was off");
+});
+
+test("the location of phone and computer while checked in, and not after", async () => {
+  await TeamSettings.updateOne({ userId: (await User.findOne({ ownerId: { $exists: false } }))!._id }, { $set: { morning: { start: "00:00", end: "16:00" }, evening: { start: "16:00", end: "00:00" } } }, { upsert: true });
+  await Attendance.deleteMany({ memberId: saraId });
+  const shift = (Date.now() / 3600_000 + 5) % 24 < 16 ? "morning" : "evening";
+  await User.updateOne({ _id: saraId }, { $set: { shift, active: true, sessionVersion: 0, shiftSince: new Date(0) }, $unset: { places: "" } });
+  const send = (body: object, ua: string) => fetch(`${base}/team/me/location`, { method: "POST", headers: { cookie: sara, "Content-Type": "application/json", "User-Agent": ua }, body: JSON.stringify(body) });
+  const PHONE = "PartsBazar360Hub/1.1 (Android; Mobile)", PC = "Mozilla/5.0 (Windows NT 10.0) Chrome/140";
+  assert.equal((await send({ lat: 1, lng: 2, accuracy: 5 }, PC)).status, 409, "not checked in");
+  await call("/team/me/check-in", "POST", undefined, sara);
+  assert.equal((await send({ lat: 24.8, lng: 67, accuracy: 2000 }, PC)).status, 200);
+  assert.equal((await send({ lat: 24.9, lng: 67.1, accuracy: 12 }, PHONE)).status, 200);
+  assert.equal((await send({ lat: 200, lng: 67.1, accuracy: 12 }, PHONE)).status, 400);
+  const places = async () => (await call("/team")).json.shifts.flatMap((s: any) => s.people).find((p: any) => p.id === saraId).places;
+  let p = await places();
+  assert.deepEqual([p.phone.lat, p.computer.lat], [24.9, 24.8]);
+  // location turned off: the last place stays, with the reason; found again: the reason goes
+  await send({ error: "denied" }, PHONE);
+  p = await places();
+  assert.deepEqual([p.phone.lat, p.phone.error, !!p.phone.errorAt, p.computer.error], [24.9, "denied", true, undefined]);
+  await send({ lat: 25, lng: 67.1, accuracy: 12 }, PHONE);
+  p = await places();
+  assert.deepEqual([p.phone.lat, p.phone.error], [25, undefined]);
+  await call("/team/me/check-out", "POST", undefined, sara);
+  assert.equal((await send({ lat: 1, lng: 2, accuracy: 5 }, PHONE)).status, 409);
+  assert.equal((await places()).phone.lat, 25, "the last one while at work");
 });
