@@ -10,6 +10,11 @@ import { User } from "../models/User";
 import { Quote } from "../quotes/models";
 import { entriesOf, settingsOf, summaryOf } from "../team/roster";
 import { dayOf } from "../team/shifts";
+import { z } from "zod";
+import { WORK_MODEL_IDS } from "../lib/models";
+import { parseBody } from "../middleware/error";
+import { AI_JOBS } from "../models/Usage";
+import { aiOverview, chooseModel } from "./ai";
 
 const CONTACT = ["call", "whatsapp", "visit", "email"];
 
@@ -68,6 +73,14 @@ export function dashboardRouter() {
     const from = dayOf(new Date(now.getTime() - 29 * 24 * 3600_000));
     const entries = (await entriesOf(req.userId!, [u], s, from, dayOf(now), now)).get(String(u!._id))!;
     res.json({ ...w, attendance: entries.length ? summaryOf(entries, now) : null });
+  });
+
+  // admins only: neither is on the members' list in lib/access
+  r.get("/ai", async (req, res) => void res.json(await aiOverview(req.userId!)));
+  r.put("/ai", async (req, res) => {
+    const { job, model } = parseBody(z.object({ job: z.enum(AI_JOBS), model: z.enum(WORK_MODEL_IDS) }), req.body);
+    await chooseModel(req.userId!, job, model);
+    res.json(await aiOverview(req.userId!));
   });
   return r;
 }

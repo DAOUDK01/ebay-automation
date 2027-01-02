@@ -143,7 +143,7 @@ npm test
 
 These are estimates. Actual spend is tracked per store and month on the Overview tab.
 
-Everything else runs on Claude Sonnet 5.6 unless an admin chooses Haiku (cheapest) or Opus: under **Leads > Settings** for reading messages, stock checks, part research, column mapping and the team summary, and in each store's **Settings** for reply drafts and the chat assistant. The choices and their prices are in `backend/src/lib/models.ts`.
+Everything else runs on Claude Sonnet 5.6 unless an admin chooses Haiku (cheapest) or Opus: under **Leads > Settings** for reading messages, stock checks, part research, column mapping and the team summary, and in each store's **Settings** for reply drafts and the chat assistant. Admins can also switch each job for all stores at once in the **AI usage and models** card on the dashboard, next to what it cost this month. The choices and their prices are in `backend/src/lib/models.ts`.
 
 Opus 5.5 and Sonnet 5.6 calls also enable Anthropic's server-side refusal fallback (`fallbacks: "default"`). If one model declines a listing, another model completes it in the same request.
 

@@ -22,6 +22,8 @@ export interface Spent {
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
+  /** the Gemini model that answered (not set = the Claude model that was asked for) */
+  model?: string;
 }
 type Effort = "low" | "medium" | "high";
 
@@ -50,7 +52,7 @@ export async function withGeminiBackup<T>(claude: () => Promise<T>, gemini: () =
     try {
       return await gemini();
     } catch (g: any) {
-      const spent = { costUsd: g?.costUsd, inputTokens: g?.inputTokens, outputTokens: g?.outputTokens };
+      const spent = { costUsd: g?.costUsd, inputTokens: g?.inputTokens, outputTokens: g?.outputTokens, model: geminiModel() };
       throw Object.assign(new Error(`Claude is out of credits, and Gemini failed too: ${g?.message ?? g}`), spent);
     }
   }
@@ -61,7 +63,7 @@ function costOf(u: Interactions.Usage | undefined): Spent {
   const input = u?.total_input_tokens ?? 0;
   const cached = u?.total_cached_tokens ?? 0;
   const output = (u?.total_output_tokens ?? 0) + (u?.total_thought_tokens ?? 0); // thinking is paid as output
-  return { costUsd: ((input - cached) * inp + cached * cachedPrice + output * out) / 1e6, inputTokens: input, outputTokens: output };
+  return { costUsd: ((input - cached) * inp + cached * cachedPrice + output * out) / 1e6, inputTokens: input, outputTokens: output, model: geminiModel() };
 }
 
 /** The answer's text; throws (with what it cost) when Gemini didn't finish or gave none. */
@@ -107,7 +109,7 @@ export async function geminiWithTools(o: {
     type: m.role === "user" ? ("user_input" as const) : ("model_output" as const),
     content: [{ type: "text" as const, text: m.content }],
   }));
-  const sum: Spent = { costUsd: 0, inputTokens: 0, outputTokens: 0 };
+  const sum: Spent = { costUsd: 0, inputTokens: 0, outputTokens: 0, model: geminiModel() };
   try {
     for (let round = 0; ; round++) {
       const resp = await ask({

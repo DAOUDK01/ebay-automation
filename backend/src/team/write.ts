@@ -38,14 +38,15 @@ export async function writeSummary(businessId: string, s: { from: string; to: st
       days: p.days.filter((d: any) => d.result === "late" || d.result === "missed").map((d: any) => ({ day: d.day, weekday: new Date(d.day).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }), result: d.result, minutes_late: d.lateMin })),
     })),
   };
-  let r: { data: { overall: string; people: { n: number; text: string }[] }; costUsd: number };
+  let r: { data: { overall: string; people: { n: number; text: string }[] }; costUsd: number; model?: string };
+  const ai = await claudeConfig(businessId);
   try {
-    r = await writeDeps.ask({ system: PROMPT, payload, schema: SCHEMA, ...(await claudeConfig(businessId)), maxTokens: 8000 });
+    r = await writeDeps.ask({ system: PROMPT, payload, schema: SCHEMA, ...ai, maxTokens: 8000 });
   } catch (e: any) {
-    if (e?.costUsd) await addMasterUsage(businessId, e.costUsd);
+    if (e?.costUsd) await addMasterUsage(businessId, e.costUsd, e.model ?? ai.model);
     logger.warn(`team summary: ${e?.message ?? e}`);
     throw new HttpError(424, "The written summary didn't work just now. The numbers are complete without it.");
   }
-  await addMasterUsage(businessId, r.costUsd);
+  await addMasterUsage(businessId, r.costUsd, r.model ?? ai.model);
   return { overall: r.data.overall, people: r.data.people.flatMap((x) => (s.people[x.n - 1] ? [{ id: s.people[x.n - 1].id as string, text: x.text }] : [])) };
 }

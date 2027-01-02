@@ -31,6 +31,8 @@ export interface DraftResult {
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
+  /** set when another model than the chosen one answered (the Gemini backup) */
+  model?: string;
 }
 
 export type DraftFn = (input: DraftInput, opts: DraftOptions) => Promise<DraftResult>;

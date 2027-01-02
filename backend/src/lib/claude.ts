@@ -328,6 +328,8 @@ export interface SuggestResult {
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
+  /** set when another model than the chosen one answered (the Gemini backup) */
+  model?: string;
 }
 
 let client: Anthropic | null = null;
@@ -413,12 +415,12 @@ interface AskOptions {
 }
 
 /** A one-off structured answer (leads, part research, column mapping, team summary): Claude, or Gemini when it is out of credits. */
-export function askJson<T>(opts: AskOptions): Promise<{ data: T; costUsd: number }> {
+export function askJson<T>(opts: AskOptions): Promise<{ data: T; costUsd: number; model?: string }> {
   return withGeminiBackup(
     () => askClaude<T>(opts),
     async () => {
-      const { text, costUsd } = await geminiAnswer(opts);
-      return { data: JSON.parse(text) as T, costUsd };
+      const { text, costUsd, model } = await geminiAnswer(opts);
+      return { data: JSON.parse(text) as T, costUsd, model };
     },
   );
 }

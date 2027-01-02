@@ -172,10 +172,11 @@ export async function researchPart(userId: Types.ObjectId | string, partNumber: 
   };
 
   let costUsd = 0;
+  const ai = await claudeConfig(userId);
   try {
-    const r = await researchDeps.ask<ResearchAnswer>({ system: RESEARCH_PROMPT, payload, schema: RESEARCH_SCHEMA as any, ...(await claudeConfig(userId)), maxTokens: 6000 });
+    const r = await researchDeps.ask<ResearchAnswer>({ system: RESEARCH_PROMPT, payload, schema: RESEARCH_SCHEMA as any, ...ai, maxTokens: 6000 });
     costUsd = r.costUsd;
-    await addMasterUsage(userId, costUsd);
+    await addMasterUsage(userId, costUsd, r.model ?? ai.model);
     const { trusted: interchange, unverified: interchangeUnverified } = splitInterchange(r.data, norm);
     return await PartResearch.findOneAndUpdate(
       { userId, norm },
@@ -189,7 +190,7 @@ export async function researchPart(userId: Types.ObjectId | string, partNumber: 
       { upsert: true, returnDocument: "after" },
     ).lean();
   } catch (e: any) {
-    if (e?.costUsd) await addMasterUsage(userId, e.costUsd);
+    if (e?.costUsd) await addMasterUsage(userId, e.costUsd, e.model ?? ai.model);
     throw e;
   }
 }
@@ -220,9 +221,10 @@ export const MAPPING_SCHEMA = {
 export async function suggestMappingWithClaude(userId: Types.ObjectId | string, headers: string[], sample: string[][]) {
   await assertBudget(userId);
   const payload = { headers, sample_rows: sample.slice(0, 15).map((r) => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").slice(0, 80)]))) };
+  const ai = await claudeConfig(userId);
   try {
-    const r = await researchDeps.ask<Record<string, string | string[]>>({ system: MAPPING_PROMPT, payload, schema: MAPPING_SCHEMA as any, ...(await claudeConfig(userId)), maxTokens: 3000 });
-    await addMasterUsage(userId, r.costUsd);
+    const r = await researchDeps.ask<Record<string, string | string[]>>({ system: MAPPING_PROMPT, payload, schema: MAPPING_SCHEMA as any, ...ai, maxTokens: 3000 });
+    await addMasterUsage(userId, r.costUsd, r.model ?? ai.model);
     const idx = (h: string) => headers.indexOf(h);
     const mapping: Record<string, number | number[]> = {};
     for (const [field, v] of Object.entries(r.data)) {
@@ -232,7 +234,7 @@ export async function suggestMappingWithClaude(userId: Types.ObjectId | string, 
     }
     return { mapping, explanation: String(r.data.explanation ?? ""), costUsd: r.costUsd };
   } catch (e: any) {
-    if (e?.costUsd) await addMasterUsage(userId, e.costUsd);
+    if (e?.costUsd) await addMasterUsage(userId, e.costUsd, e.model ?? ai.model);
     throw e;
   }
 }

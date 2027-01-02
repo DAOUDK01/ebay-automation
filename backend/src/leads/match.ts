@@ -239,6 +239,7 @@ export async function matchInventory(userId: Types.ObjectId | string, req: Reque
   };
   if (!useClaude) return plain();
   if (!(await budgetLeft(userId))) return { ...plain(), error: "Claude budget used up this month: showing unchecked candidates" };
+  const ai = await claudeConfig(userId);
   try {
     const r = await researchDeps.ask<{ summary: string; matches: { id: string; confidence: "high" | "medium" | "low"; reason: string }[] }>({
       system: MATCH_PROMPT,
@@ -251,10 +252,10 @@ export async function matchInventory(userId: Types.ObjectId | string, req: Reque
         })),
       },
       schema: MATCH_SCHEMA as any,
-      ...(await claudeConfig(userId)),
+      ...ai,
       maxTokens: 3000,
     });
-    await addMasterUsage(userId, r.costUsd);
+    await addMasterUsage(userId, r.costUsd, r.model ?? ai.model);
     const byId = new Map(candidates.map((c) => [c.id, c]));
     const order = { high: 0, medium: 1, low: 2 };
     const matches = (r.data.matches ?? [])
@@ -268,7 +269,7 @@ export async function matchInventory(userId: Types.ObjectId | string, req: Reque
       .sort((a, b) => order[a.confidence] - order[b.confidence] || Number(b.inStock) - Number(a.inStock));
     return { availability: availabilityOf(matches), summary: r.data.summary ?? "", matches, costUsd: r.costUsd, error: "" };
   } catch (e: any) {
-    if (e?.costUsd) await addMasterUsage(userId, e.costUsd);
+    if (e?.costUsd) await addMasterUsage(userId, e.costUsd, e.model ?? ai.model);
     return { ...plain(), error: `Claude couldn't check the matches: ${String(e?.message ?? e).slice(0, 150)}` };
   }
 }

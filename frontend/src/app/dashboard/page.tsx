@@ -3,6 +3,7 @@ import { Bell, CalendarCheck, Hourglass, ListTodo, Store as StoreIcon, UserCheck
 import Link from "next/link";
 import type { ReactNode } from "react";
 import useSWR from "swr";
+import { AiCard } from "@/components/AiCard";
 import { CheckInCard } from "@/components/CheckIn";
 import { CallButton } from "@/components/phone/CallButton";
 import { AlertList } from "@/components/team/AlertList";
@@ -99,6 +100,7 @@ function AdminView({ d }: { d: Dashboard }) {
         <Stat label="Follow-ups today" value={d.due + d.overdue} tone={d.overdue ? "red" : "default"} hint={d.overdue ? `${d.overdue} overdue` : "None overdue"} href="/customers/followups" />
         <Stat label="Close to win" value={d.closing} hint={`${d.wonThisMonth} won this month`} href="/customers/pipeline" />
       </Tiles>
+      <AiCard />
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <TeamNow />

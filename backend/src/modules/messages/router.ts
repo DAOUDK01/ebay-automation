@@ -319,10 +319,10 @@ router.post("/threads/:id/draft", async (req, res) => {
   try {
     r = await deps.draft(input, opts);
   } catch (e: any) {
-    if (e?.costUsd) await addUsage(store._id, e.costUsd, 0, 0);
+    if (e?.costUsd) await addUsage(store._id, e.costUsd, 0, 0, "chats", e.model ?? opts.model);
     throw new HttpError(502, `Claude couldn't draft a reply: ${e?.message ?? e}`);
   }
-  await addUsage(store._id, r.costUsd, r.inputTokens, r.outputTokens);
+  await addUsage(store._id, r.costUsd, r.inputTokens, r.outputTokens, "chats", r.model ?? opts.model);
   res.json({ text: r.text.slice(0, 2000), costUsd: r.costUsd });
 });
 
@@ -340,10 +340,10 @@ router.post("/threads/:id/assist", async (req, res) => {
   const chat = await buildDraftInput(store, messages);
   try {
     const r = await deps.assist({ chat, history, question, userId: req.userId! }, opts);
-    await addUsage(store._id, r.costUsd, r.inputTokens, r.outputTokens);
+    await addUsage(store._id, r.costUsd, r.inputTokens, r.outputTokens, "chats", r.model ?? opts.model);
     res.json({ text: r.text, costUsd: r.costUsd });
   } catch (e: any) {
-    if (e?.costUsd) await addUsage(store._id, e.costUsd, e.inputTokens ?? 0, e.outputTokens ?? 0);
+    if (e?.costUsd) await addUsage(store._id, e.costUsd, e.inputTokens ?? 0, e.outputTokens ?? 0, "chats", e.model ?? opts.model);
     throw new HttpError(422, `The assistant couldn't answer: ${e?.message ?? e}`);
   }
 });

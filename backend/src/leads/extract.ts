@@ -124,15 +124,16 @@ export async function extractRequest(userId: Types.ObjectId | string, text: stri
   // one word is usually a greeting, unless it names a part ("gearbox")
   if (!useClaude || !words.length || (words.length < 2 && categoryOf(t) === "other")) return base;
   if (!(await budgetLeft(userId))) return { ...base, note: "Claude budget used up this month" };
+  const ai = await claudeConfig(userId);
   try {
     const r = await researchDeps.ask<Omit<Extracted, "note" | "costUsd">>({
       system: EXTRACT_PROMPT,
       payload: { customer_messages: t },
       schema: EXTRACT_SCHEMA as any,
-      ...(await claudeConfig(userId)),
+      ...ai,
       maxTokens: 2000,
     });
-    await addMasterUsage(userId, r.costUsd);
+    await addMasterUsage(userId, r.costUsd, r.model ?? ai.model);
     const d = r.data;
     // keep only numbers that really are in the messages (no invented ones)
     const inText = normPn(t);
@@ -152,7 +153,7 @@ export async function extractRequest(userId: Types.ObjectId | string, text: stri
       costUsd: r.costUsd,
     };
   } catch (e: any) {
-    if (e?.costUsd) await addMasterUsage(userId, e.costUsd);
+    if (e?.costUsd) await addMasterUsage(userId, e.costUsd, e.model ?? ai.model);
     return { ...base, note: `Claude couldn't read the messages: ${String(e?.message ?? e).slice(0, 150)}` };
   }
 }

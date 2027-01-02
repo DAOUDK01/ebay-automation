@@ -4,6 +4,7 @@
  * a store removes its rows (services/storeData.ts).
  */
 import { Schema, model, type Types } from "mongoose";
+import { addAiSpend } from "../models/Usage";
 
 // ---------------------------------------------------------------- vendors
 
@@ -243,6 +244,6 @@ export async function masterSpend(userId: Types.ObjectId | string): Promise<numb
   return ((await MasterUsage.findOne({ userId, month: month() }).lean()) as any)?.usd ?? 0;
 }
 
-export async function addMasterUsage(userId: Types.ObjectId | string, usd: number) {
-  await MasterUsage.updateOne({ userId, month: month() }, { $inc: { usd, calls: 1 } }, { upsert: true });
+export async function addMasterUsage(userId: Types.ObjectId | string, usd: number, aiModel: string) {
+  await Promise.all([MasterUsage.updateOne({ userId, month: month() }, { $inc: { usd, calls: 1 } }, { upsert: true }), addAiSpend(userId, "leads", aiModel, usd)]);
 }

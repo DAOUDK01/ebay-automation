@@ -32,7 +32,7 @@ export function webhookUrl(key: string) {
 /** "https://live-mt-server.wati.io/10253005" -> "10253005" (the WATI account, for links to its chats) */
 export const watiAccount = (endpoint: string) => /\/(\d{4,})\/?$/.exec(String(endpoint ?? "").trim())?.[1] ?? "";
 
-async function settingsFor(userId: Types.ObjectId) {
+export async function settingsFor(userId: Types.ObjectId) {
   return (
     (await WatiSettings.findOne({ userId })) ??
     (await WatiSettings.findOneAndUpdate({ userId }, { $setOnInsert: { userId, webhookKey: newKey() } }, { upsert: true, returnDocument: "after" }))!

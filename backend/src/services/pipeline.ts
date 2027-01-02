@@ -298,10 +298,10 @@ async function processItem(store: StoreDocument, s: StoreSettings, deps: Pipelin
       },
     );
   } catch (e: any) {
-    if (e?.costUsd) await addUsage(store._id, e.costUsd, 0, 0);
+    if (e?.costUsd) await addUsage(store._id, e.costUsd, 0, 0, "listings", e.model ?? s.claude.model);
     throw e;
   }
-  await addUsage(store._id, result.costUsd, result.inputTokens, result.outputTokens);
+  await addUsage(store._id, result.costUsd, result.inputTokens, result.outputTokens, "listings", result.model ?? s.claude.model);
 
   const fit = await buildFitmentRows(item, evidence, result.suggestion.compatibility, fitDeps, s);
 
